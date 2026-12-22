@@ -2498,6 +2498,7 @@ async function mixedWorkspace() {
     description: null,
     sizeClass: null,
     environmentRepoId: null,
+    environmentDockerfile: null,
     archivedAt: null,
     createdAt: at,
     updatedAt: at,

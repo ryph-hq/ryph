@@ -15,6 +15,7 @@ import {
   logTail,
   logTailLines,
   machineLabel,
+  missingDockerfile,
   patchBuildLabel,
   runEnvironmentLabel,
   setupAction,
@@ -69,6 +70,7 @@ const env = (over: Partial<SubjectEnvironment> = {}): SubjectEnvironment => ({
 /** What the streamed forge read answers, as the card gets it. */
 const described = (ryph: boolean, dockerfile = false, ignored: string[] = []) => ({
   definition: { ryph, dockerfile },
+  picked: null,
   ignoredDockerfiles: ignored,
 });
 
@@ -311,7 +313,7 @@ describe("setupAction", () => {
       label: "Revise environment",
       prominent: false,
     });
-    expect(setupAction(env(), { definition: null, ignoredDockerfiles: [] })).toEqual({
+    expect(setupAction(env(), { definition: null, picked: null, ignoredDockerfiles: [] })).toEqual({
       state: "offer",
       label: "Set up this repo's environment",
       prominent: false,
@@ -341,6 +343,25 @@ describe("setupAction", () => {
     expect(setupAction(env({ refusedReason: "This deployment builds nothing." }), described(false)))
       .toBeNull();
     expect(setupAction(null, described(false))).toBeNull();
+  });
+});
+
+describe("a Dockerfile picked by hand", () => {
+  const picked = (found: boolean) => ({
+    ...described(true),
+    picked: { repoRef: "acme/defs", path: "envs/Dockerfile", found },
+  });
+
+  it("offers no setup task, which would write another file", () => {
+    expect(setupAction(env(), picked(true), "workspace")).toBeNull();
+    expect(setupAction(env({ environmentDockerfile: "envs/Dockerfile" }), null, "workspace"))
+      .toBeNull();
+  });
+
+  it("is reported when it is gone", () => {
+    expect(missingDockerfile(picked(true))).toBeNull();
+    expect(missingDockerfile(described(true))).toBeNull();
+    expect(missingDockerfile(picked(false))?.path).toBe("envs/Dockerfile");
   });
 });
 

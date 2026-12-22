@@ -381,12 +381,16 @@ export interface Workspace {
    * default. Set by an admin only — the cost is the operator's. */
   sizeClass: string | null;
   /**
-   * The member whose `.ryph/Dockerfile` defines the workspace's machine — one repo's, because
-   * two machines cannot be merged. Null, or a
-   * repo that is no longer a member: the first member. Every member's checkout and setup.yml
-   * are baked regardless. Set by an admin only, like the size class.
+   * The connected repo whose Dockerfile defines the workspace's machine — one repo's, because
+   * two machines cannot be merged. A member, or any other connected repo, which is then read for
+   * its Dockerfile alone and never checked out into a run. Null: the first member. Every
+   * member's checkout and setup.yml are baked regardless. Set by an admin only, like the size
+   * class.
    */
   environmentRepoId: string | null;
+  /** Which Dockerfile of that repo, as a path from its root. Null: `.ryph/Dockerfile`. Only set
+   * with `environmentRepoId`. */
+  environmentDockerfile: string | null;
   archivedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -2469,12 +2473,17 @@ export interface EnvironmentCheckout {
 export interface EnvironmentBuildPlan {
   /** In member order. */
   checkouts: EnvironmentCheckout[];
-  /** The checkout path whose `.ryph/Dockerfile` defines the machine, or null: the universal
-   * image. */
+  /** The checkout (`checkouts`, or `machineCheckout`) whose Dockerfile defines the machine, by
+   * path, or null: the universal image. */
   dockerfileFrom: string | null;
+  /** That Dockerfile, as a path in the checkout. Absent or null: `.ryph/Dockerfile`. */
+  dockerfile?: string | null;
+  /** The repo the Dockerfile comes from when it is not one of `checkouts`: cloned to build the
+   * machine, and in no image or run. Absent or null: it is one of them. */
+  machineCheckout?: EnvironmentCheckout | null;
   /**
    * The machine below the checkouts as the forge described it (`machineKey`): `universal`, or
-   * `dockerfile:<blob id>` of the environment repo's `.ryph/Dockerfile`. What lets a later build
+   * `dockerfile:<blob id>` of the environment repo's Dockerfile. What lets a later build
    * of a changed definition start warm from this one. Null or absent (rows queued before it
    * existed): not known, so only the same definition starts warm from it.
    */

@@ -199,10 +199,10 @@ export function noopForge(
      * `.ryph/` directory, and every branch but `main` is the repo's own — the no-config repo, so
      * a dev deployment builds nothing it was not asked to. A test drives them from here.
      */
-    ryphTree?: (repo: ForgeRepoRef, commitOrRef: string) => RyphTree;
+    ryphTree?: (repo: ForgeRepoRef, commitOrRef: string, dockerfile?: string) => RyphTree;
     /** Where a head's `.ryph/` came from. By default no shared history (a null merge base), so a
      * branch whose `.ryph/` differs is taken to have changed it. */
-    ryphBase?: (repo: ForgeRepoRef, head: string, base: string) => RyphBase;
+    ryphBase?: (repo: ForgeRepoRef, head: string, base: string, dockerfile?: string) => RyphBase;
     defaultBranchHead?: (repo: ForgeRepoRef) => DefaultBranchHead;
     branchKind?: (repo: ForgeRepoRef, ref: string) => ForgeBranchKind;
     /** What every repo's `.ryph/checks.yml` reads as. By default absent at the commit `ryphTree`
@@ -592,8 +592,8 @@ export function noopForge(
       const v = opts.visibility;
       return Promise.resolve(typeof v === "function" ? v(repo.repoRef) : v ?? "private");
     },
-    ryphTree(repo, _url, commitOrRef) {
-      if (opts.ryphTree) return Promise.resolve(opts.ryphTree(repo, commitOrRef));
+    ryphTree(repo, _url, commitOrRef, dockerfile) {
+      if (opts.ryphTree) return Promise.resolve(opts.ryphTree(repo, commitOrRef, dockerfile));
       const commit = /^[0-9a-f]{40}$/.test(commitOrRef) ? commitOrRef : NOOP_COMMIT;
       return Promise.resolve({
         commit,
@@ -603,8 +603,8 @@ export function noopForge(
         dockerfileBlob: null,
       });
     },
-    ryphBase(repo, _url, head, base) {
-      if (opts.ryphBase) return Promise.resolve(opts.ryphBase(repo, head, base));
+    ryphBase(repo, _url, head, base, dockerfile) {
+      if (opts.ryphBase) return Promise.resolve(opts.ryphBase(repo, head, base, dockerfile));
       return Promise.resolve({ base: NOOP_COMMIT, mergeBase: null, tree: null, changed: [] });
     },
     defaultBranchHead(repo) {

@@ -258,8 +258,9 @@ export function systemPayloadLabel(payload: SystemPayload): string {
  * slow half, read off the forge and streamed in after the page. So it is three states, not one:
  * still reading, could not be read, and the offer itself. `prominent` when the default branch
  * describes no machine at all — the moment the action is for; quiet ("Revise") once it does.
- * Null where it cannot be offered at all: environments off, a backend that cannot build, or a
- * card that could not be read.
+ * Null where it cannot be offered at all: environments off, a backend that cannot build, a card
+ * that could not be read, or a workspace whose Dockerfile was picked by hand, which the task does
+ * not write.
  */
 export type SetupAction =
   /** The forge has not answered yet. The card says so where the offer will go. */
@@ -278,6 +279,11 @@ export function setupAction(
   kind: "repo" | "workspace" = "repo",
 ): SetupAction | null {
   if (env === null || !env.enabled || env.refusedReason !== null) return null;
+  // The setting says so before the forge answers.
+  if (
+    env.environmentDockerfile ||
+    (definition !== null && !("error" in definition) && definition.picked !== null)
+  ) return null;
   if (definition === null) {
     return {
       state: "reading",
@@ -310,6 +316,14 @@ export function setupAction(
  */
 export function ignoredDockerfiles(definition: EnvironmentDefinitionRead): string[] | null {
   return definition === null || "error" in definition ? null : definition.ignoredDockerfiles;
+}
+
+/** The Dockerfile a workspace picked, when its repository no longer has it. */
+export function missingDockerfile(
+  definition: EnvironmentDefinitionRead,
+): { repoRef: string; path: string } | null {
+  if (definition === null || "error" in definition) return null;
+  return definition.picked !== null && !definition.picked.found ? definition.picked : null;
 }
 
 /** One patch's build as the run page lists it: what it came to, in words. */

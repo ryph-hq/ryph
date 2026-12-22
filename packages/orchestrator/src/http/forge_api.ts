@@ -16,6 +16,7 @@
 // - the grant names the run's whole SET of connected repos; the gateway picks the member from
 //   the URL, and a member outside the set is its 401 to give
 
+import { clonedBy } from "../core/environments.ts";
 import { isTerminal } from "../core/lifecycle.ts";
 import { parseRyphCommand, RYPH_COMMAND_USAGE } from "../core/commands.ts";
 import { openProgressComment } from "../core/reaper.ts";
@@ -288,7 +289,7 @@ export function forgeRoutes(deps: WiredDeps, forgeToken: string): Route[] {
     const environment = await environments.store.getEnvironment(key.environmentId);
     if (!environment || environment.status !== "building") return notFound();
     const repos = [];
-    for (const checkout of environment.plan.checkouts) {
+    for (const checkout of clonedBy(environment.plan)) {
       const connected = await store.getConnectedRepo(checkout.connectedRepoId);
       if (!connected || connected.archivedAt !== null) continue;
       repos.push({

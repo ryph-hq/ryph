@@ -361,11 +361,12 @@ export interface RyphTree {
   /** The whole `.ryph/` directory's tree id, the files left out of `tree` included: null exactly
    * when `tree` is. Only for telling a branch that changed just those files apart. */
   fullTree: string | null;
-  /** Whether `.ryph/Dockerfile` is a file at that commit — a yes or a no, never its content.
-   * False whenever `tree` is null. It decides whether the repo has a machine of its own: a run
+  /** Whether the Dockerfile asked about is a file at that commit — a yes or a no, never its
+   * content. It is `.ryph/Dockerfile` unless the read named another; the default one is never
+   * there when `tree` is null. It decides whether the repo has a machine of its own: a run
    * with no environment built yet waits for the first build only when this is true. */
   dockerfile: boolean;
-  /** `.ryph/Dockerfile`'s blob id: null exactly when `dockerfile` is false. An id, never content.
+  /** That Dockerfile's blob id: null exactly when `dockerfile` is false. An id, never content.
    * It says whether the machine changed when something else under `.ryph/` did. */
   dockerfileBlob: string | null;
 }
@@ -382,7 +383,9 @@ export interface RyphBase {
    * empty then. */
   mergeBase: string | null;
   tree: string | null;
-  /** Paths under `.ryph/` that differ between the merge base and the head, bounded; the files
+  /** The Dockerfile's blob id at the merge base, as `RyphTree.dockerfileBlob`. Absent: not known. */
+  dockerfileBlob?: string | null;
+  /** Paths under `.ryph/`, and the Dockerfile the read named, that differ between the merge base and the head, bounded; the files
    * no build reads are never named. */
   changed: string[];
 }
@@ -987,15 +990,28 @@ export interface Forge {
   /**
    * The `.ryph/` tree id at a commit id or a branch name. A commit is fetched by id when the
    * cache does not hold it; a branch is fetched and resolved to its head, which `commit` then
-   * names.
+   * names. `dockerfile` names the Dockerfile to look for in place of `.ryph/Dockerfile`, as a
+   * path from the repo's root.
    */
-  ryphTree(repo: ForgeRepoRef, url: string, commitOrRef: string): Promise<RyphTree>;
+  ryphTree(
+    repo: ForgeRepoRef,
+    url: string,
+    commitOrRef: string,
+    dockerfile?: string,
+  ): Promise<RyphTree>;
   /**
    * The `.ryph/` tree at the merge base of `head` (a commit id) and the `base` branch, and what
    * the head changed under `.ryph/` since: whether a branch whose `.ryph/` differs from the
-   * default branch's changed it, or only fell behind a default branch that did.
+   * default branch's changed it, or only fell behind a default branch that did. `dockerfile` as
+   * in `ryphTree`.
    */
-  ryphBase(repo: ForgeRepoRef, url: string, head: string, base: string): Promise<RyphBase>;
+  ryphBase(
+    repo: ForgeRepoRef,
+    url: string,
+    head: string,
+    base: string,
+    dockerfile?: string,
+  ): Promise<RyphBase>;
   /** The default branch's name and head, read off the upstream — never off the connected repo's
    * row, which is as old as the connection. */
   defaultBranchHead(repo: ForgeRepoRef, url: string): Promise<DefaultBranchHead>;

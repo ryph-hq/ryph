@@ -210,6 +210,8 @@ export function buildSpec(overrides: Partial<BuildSpec> = {}): BuildSpec {
     environmentId: "env-1",
     subjectKey: "repo-abc",
     dockerfileFrom: "heartwood",
+    dockerfile: ".ryph/Dockerfile",
+    machineCheckout: null,
     checkouts: [{ path: "heartwood", connectedRepoId: "cr-1", ref: "main", commit: BUILD_COMMIT }],
     baseImage: "registry.example/ryph-universal@sha256:" + "a".repeat(64),
     harnessImage: "registry.example/ryph-harness@sha256:" + "b".repeat(64),

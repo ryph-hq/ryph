@@ -226,6 +226,24 @@ test("a setup.yml that did not finish is read off the toolchains target as a war
   }]);
 });
 
+test("a Dockerfile picked in an outside repo is cloned apart and built from there", async () => {
+  const { run, calls } = fakeDocker();
+  const builder = dockerEnvironmentBuilder({ cacheDir: null }, silentDiagnostics(), { run });
+  const spec = buildSpec({
+    dockerfileFrom: "_defs",
+    dockerfile: "envs/shop/Dockerfile",
+    machineCheckout: { path: "_defs", connectedRepoId: "cr-2", ref: "main", commit: COMMIT },
+    clone: { urls: { heartwood: "http://f/h.git", _defs: "http://f/d.git" }, env: {} },
+  });
+  expectOk(await builder.build(spec, { signal: never() }));
+  const clones = calls.filter((c) => c.args.includes("clone"));
+  assertEquals(clones.map((c) => c.args[3]), ["heartwood", "_defs"]);
+  assertEquals(clones.map((c) => c.cwd!.split("/").at(-1)), ["checkout", "machine"]);
+  const machine = calls.find((c) => c.args.includes("--tag"))!.args;
+  assert(machine[machine.indexOf("-f") + 1].endsWith("/machine/_defs/envs/shop/Dockerfile"));
+  assert(machine.at(-1)!.endsWith("/machine/_defs"));
+});
+
 test("a repo Dockerfile builds the machine, the environment, its baked stage, then reads toolchains", async () => {
   const { run, calls } = fakeDocker();
   const builder = dockerEnvironmentBuilder({ cacheDir: null }, silentDiagnostics(), { run });

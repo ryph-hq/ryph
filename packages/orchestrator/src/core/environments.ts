@@ -82,6 +82,7 @@ import { type EgressPolicy, liveCeiling, mintEgressToken, resolveNetworkScope } 
 import { fitsForge, forgeRepoRef, githubModeOf, gitlabModeOf } from "./forge_repo.ts";
 import { defaultPathFor, resolveWorkspace } from "./workspaces.ts";
 import { normalizeBaseRef } from "@ryph/shared/refs";
+import { DEFAULT_DOCKERFILE } from "@ryph/shared/repo-files";
 import { digestOf } from "../helpers/digest.ts";
 import { setupBroke, setupUnfinishedIn, setupWarningsForBuild } from "./setup_warnings.ts";
 import { mintId, mintToken, sha256Hex } from "@ryph/sealed";
@@ -223,12 +224,27 @@ export interface SubjectMember {
   ref: string;
 }
 
-/** A repo or a workspace, resolved to its members and the one whose Dockerfile counts. */
+/** The repo whose Dockerfile defines a subject's machine. */
+export interface EnvironmentSource extends SubjectMember {
+  /** The Dockerfile a workspace picked, as a path from the repo's root; null: the repo's own
+   * `.ryph/Dockerfile`, which it may do without. A picked one must be there. */
+  dockerfile: string | null;
+  /** Whether the repo is not one of the subject's members: read and cloned for its Dockerfile
+   * alone, so its `path` is no directory of a run, and its own `.ryph/` counts for nothing. */
+  outside: boolean;
+}
+
+/** A repo or a workspace, resolved to its members and the repo whose Dockerfile counts. */
 export interface EnvironmentSubject {
   kind: EnvironmentSubjectKind;
   id: string;
   members: SubjectMember[];
-  environmentRepo: SubjectMember;
+  environmentRepo: EnvironmentSource;
+}
+
+/** The Dockerfile a subject's environment repo is read with, in words: `repo's path`. */
+export function sourceName(source: EnvironmentSource): string {
+  return `${source.repo.repoRef}'s ${source.dockerfile ?? DEFAULT_DOCKERFILE}`;
 }
 
 /**
@@ -239,18 +255,26 @@ export interface EnvironmentSubject {
  * environment repo's path and each member's `(path, tree or none)`, sorted by path. So a member
  * that adds, changes or drops its `.ryph/` changes the key, and so does a member joining,
  * leaving or moving to another path, or another member becoming the one whose Dockerfile counts.
- * Null when no member has a `.ryph/` at all: the subject describes no machine.
+ * A Dockerfile the workspace picked (`picked`: its repo, path and blob) is outside those trees and
+ * adds a line of its own. Null when no member has a `.ryph/` at all and none is picked: the
+ * subject describes no machine.
  */
 export async function definitionKey(
   kind: EnvironmentSubjectKind,
   members: ReadonlyArray<{ path: string; tree: string | null }>,
   environmentPath: string,
+  picked: { connectedRepoId: string; dockerfile: string; blob: string } | null = null,
 ): Promise<string | null> {
-  if (members.every((m) => m.tree === null)) return null;
+  if (picked === null && members.every((m) => m.tree === null)) return null;
   if (kind === "repo") return members[0].tree;
   const lines = members
     .map((m) => `${m.path}\u0000${m.tree ?? "-"}`)
     .sort();
+  if (picked !== null) {
+    lines.push(
+      `dockerfile\u0000${picked.connectedRepoId}\u0000${picked.dockerfile}\u0000${picked.blob}`,
+    );
+  }
   return `sha256:${await sha256Hex([`env\u0000${environmentPath}`, ...lines].join("\n"))}`;
 }
 
@@ -287,7 +311,7 @@ export function defaultReason(
 
 /**
  * The machine below the checkouts, as far as the forge can say: `universal` when the environment
- * repo has no `.ryph/Dockerfile`, else `dockerfile:<its blob id>`. Two builds of one subject with
+ * repo has no Dockerfile, else `dockerfile:<its blob id>`. Two builds of one subject with
  * the same key, base image and Dockerfile owner start from the same machine, whatever else under
  * any `.ryph/` differs (setup.yml, environment.md). Null when the forge did not say.
  *
@@ -302,9 +326,11 @@ export function machineKey(read: Pick<RyphTree, "dockerfile" | "dockerfileBlob">
 }
 
 /** What `planFor` reads off the forge: the checkouts a build takes, the definition they make,
- * whether the environment repo's `.ryph/` has a Dockerfile, and the machine (`machineKey`). */
+ * whether the environment repo has a Dockerfile, and the machine (`machineKey`). */
 export interface SubjectPlan {
   checkouts: EnvironmentCheckout[];
+  /** The environment repo's own checkout when it is no member (`EnvironmentSource.outside`). */
+  machineCheckout: EnvironmentCheckout | null;
   definition: string | null;
   dockerfile: boolean;
   machine: string | null;
@@ -316,6 +342,7 @@ export interface BuildRequest {
   ref: string;
   defaultBranch: boolean;
   checkouts: EnvironmentCheckout[];
+  machineCheckout: EnvironmentCheckout | null;
   definition: string | null;
   dockerfile: boolean;
   /** `machineKey` of the environment repo's read; null when not known. A re-layer keeps its
@@ -347,7 +374,9 @@ export interface EnvironmentService {
   /** The environment repo's branch → the plan a build of it would run, read off the forge: one
    * read per member, all at once, for its commit and its `.ryph/` tree. `refs` overrides members' refs (a
    * run's checkout); `envCommit` pins the environment repo to one commit on `envRef` instead of
-   * its head (a patch's). Throws when the forge cannot answer. */
+   * its head (a patch's). Throws when the forge cannot answer, and when the repo of a picked
+   * Dockerfile is disconnected or has no such file: a machine a person named must never quietly
+   * become another one. */
   planFor(
     subject: EnvironmentSubject,
     envRef: string,
@@ -378,8 +407,13 @@ export interface EnvironmentService {
   /** A run or a check suite stopped waiting for this build: abort it when it was a run's or a
    * check's ask and nobody else waits, with `why` as its failure. */
   release(environmentId: string, why: string): Promise<void>;
-  /** The default-branch trigger: ask the forge where the subject stands and build what is due. */
-  refreshSubject(subject: EnvironmentSubject, trigger: EnvironmentTrigger): Promise<void>;
+  /** The default-branch trigger: ask the forge where the subject stands and build what is due,
+   * recording `reason` where the trigger alone does not say it. */
+  refreshSubject(
+    subject: EnvironmentSubject,
+    trigger: EnvironmentTrigger,
+    reason?: string,
+  ): Promise<void>;
   /** Claims queued builds while slots are free. */
   pump(): Promise<void>;
   /**
@@ -702,9 +736,30 @@ function sameCommits(a: Record<string, string>, b: Record<string, string>): bool
   return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
+/** Every repo a build of this plan clones: what its git key opens. */
+export function clonedBy(plan: EnvironmentBuildPlan): EnvironmentCheckout[] {
+  return [...plan.checkouts, ...(plan.machineCheckout ? [plan.machineCheckout] : [])];
+}
+
+/** Whether two plans build the machine from the same commit of the same outside repo, or both from
+ * a member (whose commit `sameCommits` compares). */
+function sameMachineCheckout(
+  a: EnvironmentCheckout | null | undefined,
+  b: EnvironmentCheckout | null | undefined,
+): boolean {
+  return a?.connectedRepoId === b?.connectedRepoId && a?.commit === b?.commit;
+}
+
+/** Whether a row built the environment repo at `commit`: what a failure is held against. */
+export function builtSourceAt(row: Environment, commit: string | undefined): boolean {
+  if (commit === undefined) return false;
+  return clonedBy(row.plan).some((c) => c.commit === commit);
+}
+
 /** Two builds of one machine: the same commits, definition, harness and base, of the same kind. */
 function sameInputs(a: Environment, b: Environment): boolean {
   return a.defaultBranch === b.defaultBranch && sameCommits(a.commits, b.commits) &&
+    sameMachineCheckout(a.plan.machineCheckout, b.plan.machineCheckout) &&
     a.definition === b.definition && sameImage(a.harnessDigest, b.harnessDigest) &&
     sameImage(a.baseDigest, b.baseDigest);
 }
@@ -754,7 +809,12 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
       const repo = await tasks.getConnectedRepo(id);
       if (repo === null || repo.archivedAt !== null) return null;
       const member = { repo, path: defaultPathFor(repo.repoRef), ref: repo.defaultBranch };
-      return { kind, id, members: [member], environmentRepo: member };
+      return {
+        kind,
+        id,
+        members: [member],
+        environmentRepo: { ...member, dockerfile: null, outside: false },
+      };
     }
     const resolved = await resolveWorkspace(tasks, id);
     if (resolved.kind === "refused") return null;
@@ -763,37 +823,93 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
       path: membership.path,
       ref: membership.ref ?? repo.defaultBranch,
     }));
-    // A chosen repo that has since left the workspace is as good as none: the first member.
-    const chosen = members.find((m) => m.repo.id === resolved.workspace.environmentRepoId);
-    return { kind, id, members, environmentRepo: chosen ?? members[0] };
+    const { environmentRepoId, environmentDockerfile: dockerfile } = resolved.workspace;
+    const chosen = members.find((m) => m.repo.id === environmentRepoId);
+    if (chosen !== undefined) {
+      return { kind, id, members, environmentRepo: { ...chosen, dockerfile, outside: false } };
+    }
+    const outside = environmentRepoId === null
+      ? null
+      : await tasks.getConnectedRepo(environmentRepoId);
+    if (outside === null) {
+      return {
+        kind,
+        id,
+        members,
+        environmentRepo: { ...members[0], dockerfile: null, outside: false },
+      };
+    }
+    return {
+      kind,
+      id,
+      members,
+      environmentRepo: {
+        repo: outside,
+        // No member can hold it: a member's path starts with a letter or a digit.
+        path: `_${defaultPathFor(outside.repoRef)}`,
+        ref: outside.defaultBranch,
+        dockerfile: dockerfile ?? DEFAULT_DOCKERFILE,
+        outside: true,
+      },
+    };
   };
 
   const planFor: EnvironmentService["planFor"] = async (subject, envRef, refs, envCommit) => {
     const forge = deps.forge;
     if (forge === null) throw new Error("no forge to read the repos' heads through");
+    const source = subject.environmentRepo;
+    if (source.repo.archivedAt !== null) {
+      throw new Error(`${sourceName(source)} defines the machine, and the repo is disconnected`);
+    }
     // One read per member, all at once: the commit the build checks out and the `.ryph/` tree
     // that is its part of the definition. The environment repo's Dockerfile alone shapes the
     // machine. Each read is a different repo, so one slow member costs its own time, not the sum.
-    const reads = await Promise.all(subject.members.map(async (member) => {
-      const isEnvRepo = member.repo.id === subject.environmentRepo.repo.id;
+    // An environment repo from outside is read beside them, for its Dockerfile alone.
+    const read = source.outside ? [...subject.members, source] : subject.members;
+    const reads = await Promise.all(read.map(async (member) => {
+      const isEnvRepo = member.repo.id === source.repo.id;
       const ref = isEnvRepo ? envRef : refs?.get(member.repo.id) ?? member.ref;
       const read = await forge.ryphTree(
         forgeRepoRef(member.repo),
         member.repo.url,
         isEnvRepo && envCommit !== undefined ? envCommit : ref,
+        isEnvRepo ? source.dockerfile ?? undefined : undefined,
       );
       return { member, isEnvRepo, ref, read };
     }));
-    const checkouts: EnvironmentCheckout[] = reads.map(({ member, ref, read }) => ({
+    const envRead = reads.find(({ isEnvRepo }) => isEnvRepo)!.read;
+    if (source.dockerfile !== null && envRead.dockerfileBlob === null) {
+      throw new Error(
+        `${sourceName(source)} defines the machine, and is not a file at ` +
+          envRead.commit.slice(0, 12),
+      );
+    }
+    const inImage = reads.filter(({ isEnvRepo }) => !(isEnvRepo && source.outside));
+    const checkoutOf = ({ member, ref, read }: (typeof reads)[number]): EnvironmentCheckout => ({
       path: member.path,
       connectedRepoId: member.repo.id,
       ref: normalizeBaseRef(ref).localBranch,
       commit: read.commit,
-    }));
-    const trees = reads.map(({ member, read }) => ({ path: member.path, tree: read.tree }));
-    const envRead = reads.find(({ isEnvRepo }) => isEnvRepo)!.read;
-    const definition = await definitionKey(subject.kind, trees, subject.environmentRepo.path);
-    return { checkouts, definition, dockerfile: envRead.dockerfile, machine: machineKey(envRead) };
+    });
+    const definition = await definitionKey(
+      subject.kind,
+      inImage.map(({ member, read }) => ({ path: member.path, tree: read.tree })),
+      source.path,
+      source.dockerfile === null ? null : {
+        connectedRepoId: source.repo.id,
+        dockerfile: source.dockerfile,
+        blob: envRead.dockerfileBlob!,
+      },
+    );
+    return {
+      checkouts: inImage.map(checkoutOf),
+      machineCheckout: source.outside
+        ? checkoutOf(reads.find(({ isEnvRepo }) => isEnvRepo)!)
+        : null,
+      definition,
+      dockerfile: envRead.dockerfile,
+      machine: machineKey(envRead),
+    };
   };
 
   const commitsOf = (checkouts: EnvironmentCheckout[]): Record<string, string> =>
@@ -890,6 +1006,9 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
     const harness = envConfig.harnessImage ?? "";
     const base = relayerOf?.baseDigest ?? envConfig.baseImage ?? "";
     const commits = relayerOf?.commits ?? commitsOf(request.checkouts);
+    const machineCheckout = relayerOf === undefined
+      ? request.machineCheckout
+      : relayerOf.plan.machineCheckout;
     const relayerOnly = relayerOf !== undefined;
     const history = await store.listEnvironmentsForSubject(subject.kind, subject.id, { ref });
     // A default-branch row and a branch row of the same ref are different machines, even at one
@@ -897,7 +1016,9 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
     // never answer for the default branch's own image, nor that image for it.
     const covers = (row: Environment) =>
       row.defaultBranch === request.defaultBranch &&
-      sameCommits(row.commits, commits) && row.definition === request.definition &&
+      sameCommits(row.commits, commits) &&
+      sameMachineCheckout(row.plan.machineCheckout, machineCheckout) &&
+      row.definition === request.definition &&
       sameImage(row.harnessDigest, harness) && sameImage(row.baseDigest, base);
     // Idempotent: a build of exactly these inputs already queued or running is THE build, and
     // an unforced ask for inputs already built is answered by the image. A forced ask (Rebuild)
@@ -962,6 +1083,8 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
       : {
         checkouts: request.checkouts,
         dockerfileFrom,
+        dockerfile: subject.environmentRepo.dockerfile,
+        machineCheckout: request.machineCheckout,
         machine: request.machine,
         cacheScope: cacheScopeFor(subject.kind, subject.id, request.defaultBranch),
         relayerOf: null,
@@ -1043,7 +1166,9 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
       environmentId: row.id,
       subjectKey: subjectKey(row.subjectKind, row.subjectId),
       dockerfileFrom: row.plan.dockerfileFrom,
+      dockerfile: row.plan.dockerfile ?? DEFAULT_DOCKERFILE,
       checkouts: row.plan.checkouts,
+      machineCheckout: row.plan.machineCheckout ?? null,
       baseImage: row.baseDigest,
       harnessImage: row.harnessDigest,
       defaultBranch: row.defaultBranch,
@@ -1056,8 +1181,9 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
     if (relayerFrom !== null) {
       return { ...base, proxyEnv: await proxyEnvFor(row), clone: { urls: {}, env: {} } };
     }
+    const cloned = clonedBy(row.plan);
     const repos = new Map<string, ConnectedRepo>();
-    for (const checkout of row.plan.checkouts) {
+    for (const checkout of cloned) {
       const repo = await tasks.getConnectedRepo(checkout.connectedRepoId);
       if (repo === null || repo.archivedAt !== null) {
         throw new Error(`${checkout.path}: its repo is disconnected`);
@@ -1083,12 +1209,12 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
       });
       // The gateway as the builder's clone dials it, which is not always where a run does.
       const base = envConfig.buildGatewayUrl ?? gateway.url;
-      for (const checkout of row.plan.checkouts) {
+      for (const checkout of cloned) {
         urls[checkout.path] = `${base}/v1/git/${row.id}/${checkout.connectedRepoId}/repo.git`;
       }
       cloneEnv = gatewayGitEnv(base, token);
     } else {
-      for (const checkout of row.plan.checkouts) {
+      for (const checkout of cloned) {
         urls[checkout.path] = repos.get(checkout.path)!.url;
       }
     }
@@ -1825,7 +1951,7 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
     }
   };
 
-  const refreshSubject: EnvironmentService["refreshSubject"] = async (subject, trigger) => {
+  const refreshSubject: EnvironmentService["refreshSubject"] = async (subject, trigger, reason) => {
     if (!envConfig.enabled || refusedReason !== null) return;
     // The subject's own "default branch": the environment repo's ref in it — its default branch
     // for a repo, the ref a workspace pins it at for a workspace.
@@ -1865,10 +1991,12 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
       ref,
       defaultBranch: true,
       checkouts: plan.checkouts,
+      machineCheckout: plan.machineCheckout,
       definition: plan.definition,
       dockerfile: plan.dockerfile,
       machine: plan.machine,
       trigger,
+      ...(reason === undefined ? {} : { reason }),
     };
     if (latest === undefined || latest.definition !== plan.definition) {
       // A new definition (or the first): build now. Any member's `.ryph/` counts, so a member
@@ -1876,7 +2004,10 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
       await enqueue(request);
       return;
     }
-    if (sameCommits(latest.commits, commits)) return;
+    if (
+      sameCommits(latest.commits, commits) &&
+      sameMachineCheckout(latest.plan.machineCheckout, plan.machineCheckout)
+    ) return;
     // Only code moved, under an image whose setup.yml did not finish: the commit may be the fix
     // (a lockfile, a script setup.yml runs), so it is built now — the image is ready but not
     // what the definition describes, and checks run on it without rerunning setup.yml. Once per
@@ -1927,7 +2058,9 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
       const subject = await loadSubject("workspace", workspace.id);
       // A workspace holding a row of the other mode, or of another instance, is unbuildable the
       // same way.
-      if (subject !== null && subject.members.every((m) => fits(m.repo))) {
+      if (
+        subject !== null && [...subject.members, subject.environmentRepo].every((m) => fits(m.repo))
+      ) {
         subjects.push(subject);
       }
     }
@@ -2004,6 +2137,7 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
           ref: subject.environmentRepo.ref,
           defaultBranch: true,
           checkouts: plan.checkouts,
+          machineCheckout: plan.machineCheckout,
           definition: plan.definition,
           dockerfile: plan.dockerfile,
           machine: plan.machine,
@@ -2034,6 +2168,7 @@ export function makeEnvironmentService(deps: EnvironmentsDeps): EnvironmentServi
               ref: row.ref,
               defaultBranch: true,
               checkouts: row.plan.checkouts,
+              machineCheckout: row.plan.machineCheckout ?? null,
               definition: row.definition,
               dockerfile: row.plan.dockerfileFrom !== null,
               machine: row.plan.machine ?? null,

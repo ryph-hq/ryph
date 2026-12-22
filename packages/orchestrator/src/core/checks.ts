@@ -1334,6 +1334,7 @@ export function makeChecksService(deps: ChecksDeps): ChecksService {
       // next one on the same tree (`fits` above).
       defaultBranch: false,
       checkouts: plan.checkouts,
+      machineCheckout: plan.machineCheckout,
       definition: plan.definition,
       dockerfile: plan.dockerfile,
       machine: plan.machine,

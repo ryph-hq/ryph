@@ -59,13 +59,13 @@ import {
 } from "./environment_messages.ts";
 import { type EnvironmentService, sameImage } from "./environments.ts";
 import { forgeRepoRef, runFacingRepoName } from "./forge_repo.ts";
-import { compareWithBaseline, machineTree } from "./ryph_baseline.ts";
+import { compareWithBaseline, machineTree, sameMachineFiles } from "./ryph_baseline.ts";
 import { ENVIRONMENT_SETUP } from "./environment_setup.ts";
 import { setupBroke } from "./setup_warnings.ts";
 import { type InboxDeps, postMessage } from "./inbox.ts";
 import { isTerminal } from "./lifecycle.ts";
 import { normalizeBaseRef } from "@ryph/shared/refs";
-import type { Forge } from "../ports/forge.ts";
+import type { Forge, RyphTree } from "../ports/forge.ts";
 import type { TaskStore } from "../ports/task_store.ts";
 
 export interface EnvironmentFeedbackDeps {
@@ -283,16 +283,20 @@ export function makeEnvironmentFeedback(deps: EnvironmentFeedbackDeps): Environm
     const ref = forgeRepoRef(repo);
     /** Where the branch is now, when that is past the patch. */
     let tip: string | null = null;
-    let head: { commit: string; tree: string | null; fullTree: string | null; dockerfile: boolean };
-    let onDefault: { commit: string; tree: string | null; fullTree: string | null };
+    // The environment repo is read with the Dockerfile the workspace picked, if it picked one.
+    const picked = subject.environmentRepo.repo.id === repo.id
+      ? subject.environmentRepo.dockerfile ?? undefined
+      : undefined;
+    let head: RyphTree;
+    let onDefault: RyphTree;
     try {
       [head, onDefault] = await Promise.all([
-        forge.ryphTree(ref, repo.url, branch),
-        forge.ryphTree(ref, repo.url, member.ref),
+        forge.ryphTree(ref, repo.url, branch, picked),
+        forge.ryphTree(ref, repo.url, member.ref, picked),
       ]);
       if (head.commit !== patch.headSha) {
         tip = head.commit;
-        head = await forge.ryphTree(ref, repo.url, patch.headSha);
+        head = await forge.ryphTree(ref, repo.url, patch.headSha, picked);
       }
     } catch (err) {
       return { kind: "retry", err: `the forge could not be read: ${errText(err)}` };
@@ -309,7 +313,7 @@ export function makeEnvironmentFeedback(deps: EnvironmentFeedbackDeps): Environm
         "the branch's newest patch builds nothing",
       );
     };
-    if (machineTree(head.tree) === machineTree(onDefault.tree)) {
+    if (sameMachineFiles(head, onDefault)) {
       await retire();
       return skip(
         head.fullTree === onDefault.fullTree
@@ -329,6 +333,7 @@ export function makeEnvironmentFeedback(deps: EnvironmentFeedbackDeps): Environm
       head,
       defaultRef: member.ref,
       onDefault,
+      dockerfile: picked,
       onError: (err) =>
         diag.warn("environments.feedback_baseline_unread", {
           patchId: patch.id,
@@ -354,7 +359,16 @@ export function makeEnvironmentFeedback(deps: EnvironmentFeedbackDeps): Environm
         (await newerPatches(patch)).length === 0,
       );
     }
-    if (machineTree(head.tree) === null) {
+    if (picked !== undefined && !head.dockerfile) {
+      await retire();
+      return skip(
+        `it leaves no ${picked}, which defines the workspace's machine, so runs on it use the ` +
+          "default image",
+        branch,
+        true,
+      );
+    }
+    if (picked === undefined && machineTree(head.tree) === null) {
       await retire();
       return skip(
         "it leaves nothing in .ryph/ that a build uses, so runs on it use the default image",
@@ -370,7 +384,8 @@ export function makeEnvironmentFeedback(deps: EnvironmentFeedbackDeps): Environm
         `the workspace's machine is described by ${
           runFacingRepoName(subject.environmentRepo.repo)
         }'s ` +
-          ".ryph/, and its builds take the other members at the refs this task checked out, " +
+          `${subject.environmentRepo.dockerfile ?? ".ryph/"}, and its builds take the other ` +
+          "members at the refs this task checked out, " +
           `so ${
             runFacingRepoName(repo)
           }'s .ryph/setup.yml is not run by a build until it is merged`,
@@ -467,6 +482,7 @@ export function makeEnvironmentFeedback(deps: EnvironmentFeedbackDeps): Environm
         ref: localRef,
         defaultBranch: false,
         checkouts: plan.checkouts,
+        machineCheckout: plan.machineCheckout,
         definition: plan.definition,
         dockerfile: plan.dockerfile,
         machine: plan.machine,

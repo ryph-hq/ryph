@@ -7,6 +7,7 @@ import { startTask, type StartTaskArgs, type StartTaskRepo } from "../../core/st
 import { readTaskStartImages, type RunStartImage } from "../../core/attachments.ts";
 import { startTaskDeps } from "../start_deps.ts";
 import { raisesAbove, resolveRunLimits } from "../../core/run_limits.ts";
+import { sourceName } from "../../core/environments.ts";
 import { ENVIRONMENT_SETUP, SETUP_LIFETIME, setupTaskSpec } from "../../core/environment_setup.ts";
 import { resolveWorkspace, singleRepoStart, workspaceStartRepos } from "../../core/workspaces.ts";
 import { CreateTaskSchema, EnvironmentSetupSchema, MAX_PROMPT_BODY_BYTES } from "../../schema.ts";
@@ -310,6 +311,14 @@ export function taskStartRoutes(deps: WiredDeps): Route[] {
       : await service.loadSubject("workspace", subject.id);
     if (loaded === null) return json(409, { error: "it has no connected repo to set up" });
     const envRepo = loaded.environmentRepo;
+    // The task writes the environment repo's `.ryph/` and waits for a build of it. A Dockerfile
+    // picked by hand is somewhere it does not write, or not even checked out.
+    if (envRepo.dockerfile !== null) {
+      return json(409, {
+        error: `the machine is defined by ${sourceName(envRepo)}, picked in the workspace's ` +
+          "settings — change that file instead, or go back to a member's .ryph/Dockerfile",
+      });
+    }
     let current: { ryph: boolean; dockerfile: boolean } | null = null;
     try {
       const read = await deps.forge.ryphTree(

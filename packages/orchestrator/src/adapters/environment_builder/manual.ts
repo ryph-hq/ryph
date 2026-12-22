@@ -53,10 +53,14 @@ export function manualEnvironmentBuilder(diag: Diagnostics): EnvironmentBuilder 
           "# 1. clone, into an empty directory (the git credential is not shown), with this script",
           `#    as \`bash clone.sh ${cloneArgs(spec).map(shellQuote).join(" ")}\`:`,
           cloneScript().trimEnd(),
+          ...(spec.machineCheckout === null ? [] : [
+            "#    and, into another directory, as `bash clone.sh " +
+            `${cloneArgs(spec, [spec.machineCheckout]).map(shellQuote).join(" ")}\``,
+          ]),
           "",
           spec.dockerfileFrom === null
             ? `# 2. the machine is the universal image: ${spec.baseImage}`
-            : `# 2. build the machine: docker build -f ${spec.dockerfileFrom}/.ryph/Dockerfile ` +
+            : `# 2. build the machine: docker build -f ${spec.dockerfileFrom}/${spec.dockerfile} ` +
               `${spec.dockerfileFrom}`,
           "",
           "# 3. build this file with --build-arg RYPH_MACHINE=<machine> " +

@@ -16,6 +16,7 @@ import type { CheckReport, CheckRunReport } from "./ports/forge_api.ts";
 import { isLocalRepoRef, LOCAL_REPO_REF_MAX } from "./core/local_repo.ts";
 import { MAX_LINES_PER_REPO } from "@ryph/shared/lines";
 import { isGitRefName } from "@ryph/shared/refs";
+import { isRepoFilePath } from "@ryph/shared/repo-files";
 import { isGitlabRef } from "./gitlab_account.ts";
 
 const MAX_LEN = 10_000;
@@ -33,6 +34,9 @@ const gitRefName = nonEmpty
 
 /** A full commit id — SHA-1, or SHA-256 for a repository that uses it. */
 const commitSha = z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, { error: "not a commit sha" });
+
+/** A file in the repo, named from its root (`isRepoFilePath`). */
+const repoFile = z.string().refine(isRepoFilePath, { error: "not a path in a repository" });
 
 /** A patch-store key, as intake minted it. */
 const bundleKey = nonEmpty.regex(/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/, {
@@ -354,26 +358,31 @@ export const ServicesFileRequestSchema = z.strictObject({
 
 /**
  * Which repo, and at which commit or branch, the orchestrator wants the `.ryph/` tree id of.
- * The same bargain as `ServicesFileRequestSchema`: no path crosses the wire. The route reads
- * `.ryph` and nothing else, and answers an object id, never content.
+ * Nearly the same bargain as `ServicesFileRequestSchema`: the route reads `.ryph`, and answers
+ * object ids, never content. `dockerfile` is the one path that crosses the wire: the Dockerfile
+ * an admin picked for a workspace, in place of `.ryph/Dockerfile`. Only its blob id comes back,
+ * so it is no way to read the repo.
  */
 export const RyphTreeRequestSchema = z.strictObject({
   repo: repoTarget,
   url: nonEmpty,
   commitOrRef: z.union([commitSha, gitRefName]),
+  dockerfile: repoFile.optional(),
 });
 
 /**
  * Where a branch head's `.ryph/` came from: the head commit, and the branch (the default one) it
  * forked from. The route answers the merge base of the two, the `.ryph` tree id there, and which
  * paths under `.ryph/` the head changed since — names under that one fixed directory, never
- * content. The same bargain as `RyphTreeRequestSchema`: no path crosses the wire.
+ * content. `dockerfile` as in `RyphTreeRequestSchema`: its blob id at the merge base is answered
+ * too, and it is named among the changed paths when the head changed it.
  */
 export const RyphBaseRequestSchema = z.strictObject({
   repo: repoTarget,
   url: nonEmpty,
   head: commitSha,
   base: gitRefName,
+  dockerfile: repoFile.optional(),
 });
 
 /**

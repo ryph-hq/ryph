@@ -650,8 +650,25 @@ test("its own route says whether the default branch describes a machine", async 
   const off = await app({ environments: { enabled: false } });
   assertEquals(
     await (await off.call("GET", "/v1/connected-repos/cr-api/environment/definition")).json(),
-    { definition: null, ignoredDockerfiles: [] },
+    { definition: null, picked: null, ignoredDockerfiles: [] },
   );
+});
+
+test("no setup task where the workspace picked its Dockerfile: it would write another file", async () => {
+  const a = await app();
+  await a.store.updateWorkspace("ws-1", {
+    name: "Shop",
+    description: null,
+    sizeClass: null,
+    environmentRepoId: "cr-api",
+    environmentDockerfile: "envs/Dockerfile",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const res = await a.call("POST", "/v1/workspaces/ws-1/environment/setup", {
+    agentId: PI_AGENT.id,
+  });
+  assertEquals(res.status, 409);
+  assertEquals(a.launches.length, 0);
 });
 
 test("the runner's environment_status read, and the task view's build results", async () => {

@@ -84,7 +84,7 @@ export function launcherToolSettingsRefusal(
  * on another (`wireMismatch`). Here and not in the orchestrator because it is the package both
  * sides of the wire already import.
  */
-export const LAUNCHER_WIRE_REVISION = 2;
+export const LAUNCHER_WIRE_REVISION = 3;
 
 /** Why a caller speaking `LAUNCHER_WIRE_REVISION` must not use a launcher saying `said`, or null. */
 export function wireMismatch(said: unknown, url: string): string | null {

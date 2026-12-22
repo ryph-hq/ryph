@@ -77,7 +77,11 @@ test("the repo card: off is an answer, not an error", async () => {
   assertEquals((await a.call("GET", "/v1/connected-repos/cr-nope/environment")).status, 404);
   const definition = await a.call("GET", "/v1/connected-repos/cr-api/environment/definition");
   assertEquals(definition.status, 200);
-  assertEquals(await definition.json(), { definition: null, ignoredDockerfiles: [] });
+  assertEquals(await definition.json(), {
+    definition: null,
+    picked: null,
+    ignoredDockerfiles: [],
+  });
   assertEquals(
     (await a.call("GET", "/v1/connected-repos/cr-nope/environment/definition")).status,
     404,
@@ -305,7 +309,7 @@ test("the workspace card reads every member: a member's .ryph/ is a definition t
   assertStringIncludes((await unreadable.json()).error, "acme/api");
 });
 
-test("PATCH environmentRepoId: an admin's, and only a member", async () => {
+test("PATCH environmentRepoId: an admin's, and only a connected repo", async () => {
   const a = await app();
   a.setRole("member");
   const denied = await a.call("PATCH", "/v1/workspaces/ws-1", { environmentRepoId: "cr-web" });
@@ -314,7 +318,7 @@ test("PATCH environmentRepoId: an admin's, and only a member", async () => {
   a.setRole("owner");
   const stranger = await a.call("PATCH", "/v1/workspaces/ws-1", { environmentRepoId: "cr-other" });
   assertEquals(stranger.status, 400);
-  assertStringIncludes((await stranger.json()).error, "not a member");
+  assertStringIncludes((await stranger.json()).error, "not a connected repo");
 
   const set = await a.call("PATCH", "/v1/workspaces/ws-1", { environmentRepoId: "cr-web" });
   assertEquals(set.status, 200);
@@ -604,4 +608,67 @@ test("the builds list asks the forge who may write, and shows a branch build by 
   assertEquals(await ids(), ["env-api-branch", main.id]);
   const probed = await (await a.call("GET", "/v1/environments?subject=workspace:ws-1")).json();
   assertEquals(probed.builds, []);
+});
+
+test("PATCH environmentDockerfile: a file that is there, in a repo the caller administers", async () => {
+  const a = await app();
+  const patch = async (body: unknown) => {
+    const res = await a.call("PATCH", "/v1/workspaces/ws-1", body);
+    return { status: res.status, body: await res.json() };
+  };
+  await a.store.createConnectedRepo({ ...a.api, id: "cr-defs", repoRef: "acme/defs" });
+  a.setHead("acme/defs", "main", { commit: sha("d"), tree: null });
+  a.dockerfiles.set(`${sha("d")}:envs/Dockerfile`, tree("1"));
+  const named = { environmentRepoId: "cr-defs", environmentDockerfile: "envs/Dockerfile" };
+
+  a.setRole("member");
+  assertEquals((await patch({ environmentDockerfile: "envs/Dockerfile" })).status, 403);
+  a.setRole("owner");
+  for (const path of ["../Dockerfile", "/etc/Dockerfile", "a//b", "-f", ".git/config", ""]) {
+    assertEquals((await patch({ ...named, environmentDockerfile: path })).status, 400, path);
+  }
+  const orphan = await patch({ environmentDockerfile: "envs/Dockerfile" });
+  assertStringIncludes(orphan.body.error, "environmentRepoId");
+  // What the repo holds ends up in the workspace's machine, so it takes admin there, as joining does.
+  assertEquals((await patch(named)).status, 403);
+  a.identities.link("u-1", "octo");
+  // No `.ryph/Dockerfile` there, which is what an outside repo with no path named means.
+  const missing = await patch({ environmentRepoId: "cr-defs" });
+  assertEquals(missing.status, 400);
+  assertStringIncludes(missing.body.error, "acme/defs has no file .ryph/Dockerfile on main");
+
+  const set = await patch(named);
+  assertEquals(set.status, 200);
+  assertEquals(set.body.workspace.environmentDockerfile, "envs/Dockerfile");
+  // Built at once, and its git key opens the outside repo beside the members.
+  const [build] = await a.builder.parked(1);
+  const [row] = [...a.environmentStore.rows.values()];
+  assertStringIncludes(row.reason!, "pointed at another Dockerfile");
+  assertEquals(build.spec.machineCheckout?.connectedRepoId, "cr-defs");
+  const header = build.spec.clone.env.GIT_CONFIG_VALUE_0;
+  const token = atob(header.slice("Authorization: Basic ".length)).split(":")[1];
+  const grant = await (await a.call("POST", "/v1/forge/git-keys/resolve", { token }, FORGE_TOKEN))
+    .json();
+  assertEquals(
+    grant.repos.map((r: { connectedRepoId: string }) => r.connectedRepoId),
+    ["cr-api", "cr-web", "cr-defs"],
+  );
+  build.succeed();
+  await a.service!.idle();
+
+  const definition = async () =>
+    await (await a.call("GET", "/v1/workspaces/ws-1/environment/definition")).json();
+  assertEquals((await definition()).picked, {
+    repoRef: "acme/defs",
+    path: "envs/Dockerfile",
+    found: true,
+  });
+  a.dockerfiles.clear();
+  assertEquals((await definition()).picked.found, false);
+
+  // Another repo starts at its own default, and so does going back to the first member.
+  const member = await patch({ environmentRepoId: "cr-web" });
+  assertEquals(member.body.workspace.environmentDockerfile, null);
+  const back = await patch({ environmentRepoId: null });
+  assertEquals(back.body.workspace.environmentRepoId, null);
 });

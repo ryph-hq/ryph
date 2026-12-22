@@ -121,7 +121,11 @@ describe("getEnvironmentDefinition", () => {
     );
     expect(seen.url).toBe("/api/v1/connected-repos/cr-1/environment/definition");
     // Nothing said about other members is no members, not a missing field.
-    expect(read).toEqual({ definition: { ryph: true, dockerfile: true }, ignoredDockerfiles: [] });
+    expect(read).toEqual({
+      definition: { ryph: true, dockerfile: true },
+      picked: null,
+      ignoredDockerfiles: [],
+    });
   });
 
   it("carries a workspace's passed-over Dockerfiles from its own route", async () => {

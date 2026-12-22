@@ -776,8 +776,11 @@ export const subjectEnvironmentSchema = z.object({
   current: environmentViewSchema.nullable(),
   latest: environmentViewSchema.nullable(),
   sizeClass: z.string().nullable(),
-  /** Workspaces only: whose `.ryph/Dockerfile` defines the machine; null is the first member. */
+  /** Workspaces only: whose Dockerfile defines the machine; null is the first member. It need not
+   * be a member at all. */
   environmentRepoId: z.string().nullable().optional(),
+  /** Workspaces only: which file of that repo; null is `.ryph/Dockerfile`. */
+  environmentDockerfile: z.string().nullable().optional(),
 });
 export type SubjectEnvironment = z.infer<typeof subjectEnvironmentSchema>;
 
@@ -786,12 +789,15 @@ export type SubjectEnvironment = z.infer<typeof subjectEnvironmentSchema>;
  * is what the default branch describes — whether it has a `.ryph/` at all, and a Dockerfile in
  * it — and decides whether the card offers "Set up this repo's environment" or "Revise
  * environment"; `ignoredDockerfiles` names a workspace's other members that carry a Dockerfile,
- * which it does not use. `definition` is null where there was nothing to ask: environments off,
+ * which it does not use; `picked` is the Dockerfile a workspace picked by hand, and whether it is
+ * there, or null when it uses a member's `.ryph/Dockerfile`. `definition` is null where there was nothing to ask: environments off,
  * or a subject with no member. Asking makes the forge fetch the repository from upstream, which
  * is why the card renders without it.
  */
 export const environmentDefinitionSchema = z.object({
   definition: z.object({ ryph: z.boolean(), dockerfile: z.boolean() }).nullable(),
+  picked: z.object({ repoRef: z.string(), path: z.string(), found: z.boolean() }).nullable()
+    .default(null),
   ignoredDockerfiles: z.array(z.string()).default([]),
 });
 export type EnvironmentDefinition = z.infer<typeof environmentDefinitionSchema>;

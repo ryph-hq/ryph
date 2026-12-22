@@ -28,17 +28,19 @@
 
 import type { ConnectedRepo, Environment, RunEnvironment, RunEvent, Workspace } from "./types.ts";
 import {
+  builtSourceAt,
   byNewestBuilt,
   type EnvironmentService,
   type EnvironmentSubject,
   sameImage,
+  sourceName,
   type SubjectPlan,
   warningRebuildDue,
 } from "./environments.ts";
 import { forgeRepoRef } from "./forge_repo.ts";
-import { compareWithBaseline, type RyphBaseline } from "./ryph_baseline.ts";
+import { compareWithBaseline, type RyphBaseline, sameMachineFiles } from "./ryph_baseline.ts";
 import { normalizeBaseRef } from "@ryph/shared/refs";
-import type { Forge } from "../ports/forge.ts";
+import type { Forge, RyphTree } from "../ports/forge.ts";
 import type { Diagnostics } from "../ports/diagnostics.ts";
 
 /** An event the run records once it exists. */
@@ -145,6 +147,9 @@ async function resolveForSubject(
 ): Promise<EnvironmentResolution> {
   const harness = service.config.environments.harnessImage ?? "";
   const envRepo = subject.environmentRepo.repo;
+  /** The Dockerfile the workspace picked, if any: what every read of the environment repo names. */
+  const picked = subject.environmentRepo.dockerfile ?? undefined;
+  // One from outside the workspace is in no run's checkout, so no run is on a branch of it.
   const entry = input.repos.find((r) => r.connectedRepo.id === envRepo.id);
   const runRef = entry?.ref ?? subject.environmentRepo.ref;
   // The subject's "default branch": the environment repo's ref in it. For a repo that is its
@@ -257,6 +262,7 @@ async function resolveForSubject(
           ref: row.ref,
           defaultBranch: row.defaultBranch,
           checkouts: row.plan.checkouts,
+          machineCheckout: row.plan.machineCheckout ?? null,
           definition: row.definition,
           dockerfile: row.plan.dockerfileFrom !== null,
           machine: row.plan.machine ?? null,
@@ -282,12 +288,12 @@ async function resolveForSubject(
   }
 
   if (kind === "branch") {
-    let branch: { commit: string; tree: string | null; dockerfile: boolean };
-    let onDefaultBranch: { commit: string; tree: string | null; dockerfile: boolean };
+    let branch: RyphTree;
+    let onDefaultBranch: RyphTree;
     try {
       [branch, onDefaultBranch] = await Promise.all([
-        forge.ryphTree(forgeRepoRef(envRepo), envRepo.url, runRef),
-        forge.ryphTree(forgeRepoRef(envRepo), envRepo.url, defaultRef),
+        forge.ryphTree(forgeRepoRef(envRepo), envRepo.url, runRef, picked),
+        forge.ryphTree(forgeRepoRef(envRepo), envRepo.url, defaultRef, picked),
       ]);
     } catch (err) {
       return fallback(`the forge could not read ${runRef}'s .ryph directory (${errText(err)})`);
@@ -304,7 +310,8 @@ async function resolveForSubject(
     // machine — so that is the one it runs on (core/ryph_baseline.ts).
     let baseline: RyphBaseline | null = null;
     if (
-      branch.tree !== onDefaultBranch.tree && (branch.dockerfile || onDefaultBranch.dockerfile)
+      !sameMachineFiles(branch, onDefaultBranch) &&
+      (branch.dockerfile || onDefaultBranch.dockerfile)
     ) {
       baseline = await compareWithBaseline({
         forge,
@@ -313,13 +320,14 @@ async function resolveForSubject(
         head: branch,
         defaultRef,
         onDefault: onDefaultBranch,
+        dockerfile: picked,
         onError: (err) =>
           diag.warn("environments.baseline_unread", { ref: runRef, err: errText(err) }),
       });
     }
     if (baseline !== null && baseline.own) {
       // A branch that describes a machine of its own runs on it — built for it, waited for.
-      if (branch.tree === null || !branch.dockerfile) {
+      if (!branch.dockerfile) {
         // It describes none, while the default branch does: the universal image is its machine,
         // and the default branch's image is something else.
         return onDefault();
@@ -393,6 +401,7 @@ async function resolveForSubject(
           ref,
           defaultBranch: false,
           checkouts: plan.checkouts,
+          machineCheckout: plan.machineCheckout,
           definition: plan.definition,
           dockerfile: plan.dockerfile,
           machine: plan.machine,
@@ -416,7 +425,7 @@ async function resolveForSubject(
       const failed = newest(own.filter((r) =>
         r.status === "failed" && r.plan.relayerOf === null
       ))[0];
-      if (failed !== undefined && failed.plan.checkouts.some((c) => c.commit === branch.commit)) {
+      if (failed !== undefined && builtSourceAt(failed, branch.commit)) {
         return refuseFailed(failed, `${ref}'s environment`);
       }
       return waitFor(async () => {
@@ -425,6 +434,7 @@ async function resolveForSubject(
           ref,
           defaultBranch: false,
           checkouts: plan.checkouts,
+          machineCheckout: plan.machineCheckout,
           definition: plan.definition,
           dockerfile: plan.dockerfile,
           machine: plan.machine,
@@ -454,13 +464,13 @@ async function resolveForSubject(
   try {
     head = await service.planFor(subject, defaultRef);
   } catch (err) {
-    const why = `the forge could not read ${defaultRef}'s .ryph directories (${errText(err)})`;
+    const why = `the environment's definition could not be read (${errText(err)})`;
     // One member the forge cannot read (a slow Radicle seed, say) must not take a run off a
     // build already under way: the environment repo alone says whether it has a machine to wait
     // for. Only queueing a new build needs every member.
     let dockerfile = false;
     try {
-      dockerfile = (await forge.ryphTree(forgeRepoRef(envRepo), envRepo.url, defaultRef))
+      dockerfile = (await forge.ryphTree(forgeRepoRef(envRepo), envRepo.url, defaultRef, picked))
         .dockerfile;
     } catch {
       // Not even the environment repo: nothing to wait on is known.
@@ -478,7 +488,8 @@ async function resolveForSubject(
     }
     return fallback(why);
   }
-  const headCommit = head.checkouts.find((c) => c.connectedRepoId === envRepo.id)?.commit;
+  const headCommit =
+    (head.machineCheckout ?? head.checkouts.find((c) => c.connectedRepoId === envRepo.id))?.commit;
   if (!head.dockerfile) {
     if (head.definition !== null && live === undefined && service.builderFault() === null) {
       // Warm it for the next run; this one does not wait.
@@ -503,7 +514,7 @@ async function resolveForSubject(
   )[0];
   if (
     failed !== undefined && failed.definition === head.definition &&
-    failed.plan.checkouts.some((c) => c.commit === headCommit)
+    builtSourceAt(failed, headCommit)
   ) {
     return refuseFailed(failed, `${envRepo.repoRef}'s environment`);
   }
@@ -513,12 +524,13 @@ async function resolveForSubject(
       ref: defaultRef,
       defaultBranch: true,
       checkouts: head.checkouts,
+      machineCheckout: head.machineCheckout,
       definition: head.definition,
       dockerfile: head.dockerfile,
       machine: head.machine,
       trigger: "run",
     });
-  }, `${envRepo.repoRef} has a .ryph/Dockerfile and no environment built yet`);
+  }, `${sourceName(subject.environmentRepo)} defines the machine, and no environment is built yet`);
 }
 
 function errText(err: unknown): string {

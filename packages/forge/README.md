@@ -39,7 +39,8 @@ capability; instead the agent talks to this package, and this package talks to t
    this` answerable), describe installations, and exchange OAuth codes. For
    environments it answers four questions out of the
    repo cache and nothing else: a commit's `.ryph/` **tree id** and its Dockerfile's blob id
-   (`/v1/service/ryph-tree` — one fixed path, object ids, never content; the tree id leaves out
+   (`/v1/service/ryph-tree` — one fixed path, object ids, never content; a workspace may have picked
+   a Dockerfile elsewhere, whose path is named and whose id alone comes back; the tree id leaves out
    `checks.yml`, `services.yml` and `environment.md`, which no build reads), the `.ryph/` tree at a
    head's **merge base** with the default branch and the paths under `.ryph/` it changed since
    (`/v1/service/ryph-base` — whether a branch changed its machine or only fell behind), the

@@ -105,6 +105,32 @@ test("a patch is built on the branch its submission recorded, whatever its task 
   assertEquals(w2.environmentStore.rows.size, 0);
 });
 
+test("a patch to a workspace's picked Dockerfile is built, though its .ryph/ is the same", async () => {
+  const w = await world();
+  const path = "envs/Dockerfile";
+  w.setHead("acme/api", "main", { commit: sha("a"), tree: tree("a") });
+  w.setHead("acme/api", BRANCH, { commit: sha("b"), tree: tree("a") });
+  w.dockerfiles.set(`${sha("a")}:${path}`, tree("1"));
+  w.dockerfiles.set(`${sha("b")}:${path}`, tree("2"));
+  await w.store.updateWorkspace("ws-1", {
+    name: "Shop",
+    description: null,
+    sizeClass: null,
+    environmentRepoId: "cr-api",
+    environmentDockerfile: path,
+    updatedAt: T0,
+  });
+  const outcome = await w.startWorkspace();
+  assert(outcome.kind === "started");
+  (await w.builder.parked(1))[0].succeed();
+  await w.service!.idle();
+  const patch = patchOf((await w.store.getRun(outcome.runId))!, { headSha: sha("b") });
+  await w.store.createPatch(patch);
+  await w.wired!.feedback!.patchSubmitted(patch);
+  const [build] = await w.builder.parked(1);
+  assertEquals([build.spec.dockerfile, build.spec.checkouts[0].commit], [path, sha("b")]);
+});
+
 test("a patch whose .ryph/ differs is built on its branch, and the live run hears the result once", async () => {
   const w = await started();
   await w.submit();

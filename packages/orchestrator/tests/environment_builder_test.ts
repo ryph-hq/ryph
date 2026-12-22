@@ -4,7 +4,7 @@
 
 import { test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { command } from "@ryph/process";
@@ -23,6 +23,7 @@ import {
   cloneScript,
   environmentDockerfile,
   failureLine,
+  machineSource,
   parseSetupWarnings,
   parseToolchains,
   proxyBuildArgs,
@@ -30,6 +31,7 @@ import {
   safeName,
   shellQuote,
 } from "../src/adapters/environment_builder/dockerfile.ts";
+import { initArgs, initScript } from "../src/adapters/environment_builder/buildkit_script.ts";
 import {
   buildSizeFromEnv,
   cacheDirFromEnv,
@@ -43,6 +45,25 @@ import {
 import type { BuildSpec } from "../src/ports/environment_builder.ts";
 import { BUILD_COMMIT as COMMIT, buildSpec, recordingDiagnostics } from "./doubles.ts";
 import { setupWarningsForBuild, summarizeSetupWarning } from "../src/core/setup_warnings.ts";
+
+/** Runs a command in `cwd`; its exit code and output. */
+const sh = async (cwd: string, program: string, ...args: string[]) => {
+  const out = await command(program, {
+    args,
+    cwd,
+    env: {
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.test",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.test",
+      GIT_CONFIG_NOSYSTEM: "1",
+    },
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  const text = new TextDecoder();
+  return { code: out.code, out: text.decode(out.stdout) + text.decode(out.stderr) };
+};
 
 const failing = (message: string): never => {
   throw new Error(message);
@@ -157,23 +178,6 @@ test("the clone script is one text for every build: what it clones are its argum
 
 test("the clone script clones each checkout at its commit and writes the member order", async () => {
   const root = await mkdtemp(join(tmpdir(), "ryph-clone-"));
-  const sh = async (cwd: string, program: string, ...args: string[]) => {
-    const out = await command(program, {
-      args,
-      cwd,
-      env: {
-        GIT_AUTHOR_NAME: "t",
-        GIT_AUTHOR_EMAIL: "t@example.test",
-        GIT_COMMITTER_NAME: "t",
-        GIT_COMMITTER_EMAIL: "t@example.test",
-        GIT_CONFIG_NOSYSTEM: "1",
-      },
-      stdout: "piped",
-      stderr: "piped",
-    }).output();
-    const text = new TextDecoder();
-    return { code: out.code, out: text.decode(out.stdout) + text.decode(out.stderr) };
-  };
   try {
     // A source whose path a shell would misread, on a branch with a slash in its name.
     const repo = async (dir: string, branch: string) => {
@@ -213,6 +217,53 @@ test("the clone script clones each checkout at its commit and writes the member 
   }
 });
 
+test("an outside repo is cloned beside the image's checkouts, never among them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ryph-machine-"));
+  try {
+    const heads: Record<string, string> = {};
+    for (const name of ["api", "defs"]) {
+      const dir = join(root, "upstream", name);
+      await mkdir(dir, { recursive: true });
+      await sh(dir, "git", "init", "-q", "-b", "main");
+      await sh(dir, "git", "config", "user.email", "t@t");
+      await sh(dir, "git", "config", "user.name", "t");
+      await writeFile(join(dir, "f"), name);
+      await sh(dir, "git", "add", ".");
+      await sh(dir, "git", "commit", "-q", "-m", "one");
+      heads[name] = (await sh(dir, "git", "rev-parse", "HEAD")).out.trim();
+    }
+    const spec = buildSpec({
+      dockerfileFrom: "_defs",
+      dockerfile: "envs/shop/Dockerfile",
+      checkouts: [{ path: "api", connectedRepoId: "1", ref: "main", commit: heads.api }],
+      machineCheckout: { path: "_defs", connectedRepoId: "2", ref: "main", commit: heads.defs },
+      clone: {
+        urls: { api: join(root, "upstream/api"), _defs: join(root, "upstream/defs") },
+        env: {},
+      },
+    });
+    assertBuildable(spec);
+    const work = join(root, "work");
+    const script = initScript(spec).replaceAll("/work/", `${work}/`);
+    const run = await sh(root, "bash", "-c", script, "init", ...initArgs(spec));
+    assertEquals(run.code, 0, run.out);
+    // `checkout` is what the image copies and `.order` what an incremental build walks.
+    assertEquals((await readdir(join(work, "checkout"))).sort(), [".order", "api"]);
+    assertEquals(await readFile(join(work, "checkout/.order"), "utf8"), "api\n");
+    assertEquals(await readFile(join(work, "machine/_defs/f"), "utf8"), "defs");
+    assertEquals(
+      machineSource(spec, { checkout: "/c", machine: "/m" }),
+      {
+        context: "/m/_defs",
+        file: "/m/_defs/envs/shop/Dockerfile",
+        label: "_defs/envs/shop/Dockerfile",
+      },
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("shellQuote survives the quote character", () => {
   assertEquals(shellQuote("a'b"), `'a'\\''b'`);
 });
@@ -240,6 +291,7 @@ test("a spec with a value no builder should splice is refused as a bug", () => {
       checkouts: [{ path: "heartwood", connectedRepoId: "1", ref: "main", commit: "HEAD" }],
     }],
     ["dockerfileFrom", { dockerfileFrom: "other" }],
+    ["dockerfile", { dockerfile: "../Dockerfile" }],
     ["clone url", { clone: { urls: {}, env: {} } }],
     ["env", { proxyEnv: { HTTPS_PROXY: "http://x\ny" } }],
   ];

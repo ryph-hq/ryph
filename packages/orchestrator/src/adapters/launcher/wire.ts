@@ -53,6 +53,7 @@ import type {
   RemoveImagesSpec,
 } from "../../ports/environment_builder.ts";
 import type { PrefetchImage } from "../../ports/image_prefetch.ts";
+import { isRepoFilePath } from "@ryph/shared/repo-files";
 import { SERVICE_CAPABILITIES } from "../../core/services.ts";
 
 /** Every route, by the scope its token opens. The tool-host routes are @ryph/mcp-gateway's
@@ -208,7 +209,9 @@ function build(obj: typeof z.object) {
     environmentId: safeId,
     subjectKey: safeId,
     dockerfileFrom: pathSegment.nullable(),
+    dockerfile: str(255).refine(isRepoFilePath, "not a path in a repository"),
     checkouts: z.array(BuildCheckout).max(64),
+    machineCheckout: BuildCheckout.nullable(),
     baseImage: image,
     harnessImage: image,
     defaultBranch: z.boolean(),

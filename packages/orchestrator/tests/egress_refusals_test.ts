@@ -99,6 +99,7 @@ async function queuedBuild(a: Awaited<ReturnType<typeof app>>): Promise<Environm
     defaultBranch: true,
     checkouts: [{ path: "api", connectedRepoId: "cr-api", ref: "main", commit: sha("a") }],
     definition: tree("a"),
+    machineCheckout: null,
     dockerfile: true,
     machine: null,
     trigger: "push",
