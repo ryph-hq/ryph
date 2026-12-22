@@ -1,5 +1,5 @@
-thumbnail_seccomp.json is derived from Microsoft Playwright v1.63.0:
-https://github.com/microsoft/playwright/blob/v1.63.0/utils/docker/seccomp_profile.json
+thumbnail_seccomp.json is derived from Microsoft Playwright v1.66.1:
+https://github.com/microsoft/playwright/blob/v1.66.1/utils/docker/seccomp_profile.json
 Copyright (c) Microsoft Corporation. Licensed under Apache-2.0; see thumbnail_seccomp.LICENSE.
 
 The upstream Docker-derived profile permits clone, setns and unshare so non-root Chromium can

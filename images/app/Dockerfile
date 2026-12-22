@@ -26,7 +26,7 @@ COPY packages/shared/src/ packages/shared/src/
 WORKDIR /build/packages/app
 RUN bun run build
 
-FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 WORKDIR /app
 # adapter-node emits a self-contained server. The app carries no production dependencies — every
 # package is a devDependency, so vite bundles it into the server output rather than leaving it

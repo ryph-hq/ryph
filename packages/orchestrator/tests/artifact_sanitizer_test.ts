@@ -31,6 +31,7 @@ import {
   socketConn,
   writeFrame,
 } from "../src/adapters/artifact_html/sanitizer_protocol.ts";
+import { SLOW_TO_PARSE } from "./_slow_html.ts";
 
 const REF_A = "img-0123456789ab";
 
@@ -208,8 +209,7 @@ test("socket: the supervisor makes the served document, and refuses crafted ones
   // Every document is a process started cold, and on a loaded runner even `<p>hi</p>` can take
   // longer than a tight budget to start and to make, so the served one has the default budget,
   // and both a start-up grace long enough not to be what is tested. Only the crafted one is held
-  // to 500 ms, which it is past by orders of magnitude: each stray end tag walks 100,000 open
-  // elements.
+  // to 500 ms, which it is past by orders of magnitude: SLOW_TO_PARSE is quadratic.
   const grace = { graceMs: 10_000 };
   await using s = await supervised(grace, grace);
   assertEquals(await s.preparer.ready, true);
@@ -219,8 +219,7 @@ test("socket: the supervisor makes the served document, and refuses crafted ones
     `answered ${JSON.stringify(ok).slice(0, 300)}`,
   );
   await using tight = await supervised({ budgetMs: 500, ...grace }, { budgetMs: 500, ...grace });
-  const crafted = "<svg>" + "<g>".repeat(100_000) + "</q>".repeat(100_000);
-  assertEquals(await prepareOnce(tight.preparer, "r-1", crafted), {
+  assertEquals(await prepareOnce(tight.preparer, "r-1", SLOW_TO_PARSE), {
     kind: "too_complex",
     budgetMs: 500,
   });

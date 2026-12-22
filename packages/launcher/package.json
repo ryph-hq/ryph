@@ -19,7 +19,7 @@
     "@ryph/sealed": "workspace:*",
     "@ryph/service": "workspace:*",
     "@std/assert": "npm:@jsr/std__assert@1",
-    "@zod/zod": "npm:@jsr/zod__zod@^4.4.3",
+    "@zod/zod": "npm:@jsr/zod__zod@^4.6.7",
     "@ryph/shared": "workspace:*"
   }
 }

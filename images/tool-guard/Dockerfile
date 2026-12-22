@@ -19,7 +19,7 @@
 #   docker build -f images/tool-guard/Dockerfile -t ryph-tool-guard:dev .
 
 # Node and glibc, and nothing else: no shell, no package manager.
-FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:a84242e747fbb5aaaa0180c273b6f7130ca34b3300082192ef58eea96089eb3c
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661
 # Root-owned and read-only to 65534. The guard reads no files.
 COPY images/tool-guard/main.ts /app/main.ts
 # The base's workdir is /home/nonroot, mode 700 for uid 65532 — and the gateway runs every tool

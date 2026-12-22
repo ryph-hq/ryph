@@ -339,10 +339,11 @@ interface TokenizerSteps {
 const FLATTEN_EVERY = 0xffff;
 
 /** Makes `s` one flat string in place: V8 flattens a string built by `+=` (a chain of one
- * object per piece, about 32 bytes each) when a character of it is read. parse5 builds text,
- * comments, names and values one character at a time, so 2 MiB of script or of a comment would
- * otherwise be held as a 64 MB chain. Done every FLATTEN_EVERY steps, so a string is copied at
- * most once per that many characters it gains. */
+ * object per piece, about 32 bytes each) when a character of it is read. parse5 appends text,
+ * comments and attribute values a run of input at a time (`_flushRun`), but a run ends at every
+ * character reference, CR and NUL, and names and doctypes are built one character at a time, so
+ * 2 MiB of any of those would otherwise be held as a 64 MB chain. Done every FLATTEN_EVERY steps,
+ * so a string is copied at most once per that many pieces it gains. */
 function flatten(s: unknown): void {
   // A string under 13 characters is always flat. The character read goes somewhere, so the
   // optimizing compiler cannot drop the read.
@@ -352,21 +353,13 @@ let flattened = 0;
 /** How many growing steps the tokenizer has taken. */
 let grown = 0;
 
-/** The tokenizer's steps that append a character to a string under construction: text, a tag's
- * or an attribute's name, an attribute's value, a comment, a doctype's parts. */
+/** The tokenizer's steps that append to a string under construction: a run of text, of an
+ * attribute's value or of a comment (`_flushRun`), and a character of a tag's or an attribute's
+ * name or of a doctype's parts. */
 const GROWING_STEPS = [
-  "_appendCharToCurrentCharacterToken",
+  "_flushRun",
   "_stateTagName",
   "_stateAttributeName",
-  "_stateAttributeValueDoubleQuoted",
-  "_stateAttributeValueSingleQuoted",
-  "_stateAttributeValueUnquoted",
-  "_flushCodePointConsumedAsCharacterReference",
-  "_stateBogusComment",
-  "_stateComment",
-  "_stateCommentLessThanSign",
-  "_stateCommentEnd",
-  "_stateCommentEndBang",
   "_stateDoctypeName",
   "_stateDoctypePublicIdentifierDoubleQuoted",
   "_stateDoctypePublicIdentifierSingleQuoted",
@@ -398,7 +391,7 @@ function flattenTokenizer(t: TokenizerSteps): void {
  * in the tokenizer, where a tag's attributes are checked against each other before the tree
  * builder hears of the tag at all. The attribute step also holds a tag to MAX_TAG_ATTRIBUTES,
  * as `budgetedTreeAdapter` holds an element that adopts attributes. And the strings the
- * tokenizer builds a character at a time are flattened as they grow and as they are handed on
+ * tokenizer builds piece by piece are flattened as they grow and as they are handed on
  * (`flatten`), which bounds what a long text, comment or attribute costs to about its length.
  */
 class BudgetedParser extends Parser<DefaultTreeAdapterMap> {
@@ -413,7 +406,7 @@ class BudgetedParser extends Parser<DefaultTreeAdapterMap> {
         throw new TooManyAttributes();
       }
     };
-    // The steps that grow a string by a character, counted and flattened (see `flatten`).
+    // The steps that grow a string, counted and flattened (see `flatten`).
     // Wrapping every code point's step (`_callState`) instead was measured to cost more memory
     // than it saved.
     // Two fixed arguments (none takes more), so a step allocates nothing per character.
@@ -541,15 +534,16 @@ const RAW_TEXT = new Set([
   "noscript",
 ]);
 
-/** How long `value` is once escaped: text escapes `&`, `<`, `>` and U+00A0, an attribute value
- * `&`, `"` and U+00A0. */
+/** How long `value` is once escaped: both escape `&`, `<`, `>` and U+00A0, an attribute value
+ * `"` too. */
 function escapedLength(value: string, attribute: boolean): number {
   let n = value.length;
   for (let i = 0; i < value.length; i++) {
     const c = value.charCodeAt(i);
     if (c === 0x26) n += 4; // &amp;
     else if (c === 0xa0) n += 5; // &nbsp;
-    else if (attribute ? c === 0x22 : c === 0x3c || c === 0x3e) n += attribute ? 5 : 3;
+    else if (c === 0x3c || c === 0x3e) n += 3; // &lt; &gt;
+    else if (attribute && c === 0x22) n += 5; // &quot;
   }
   return n;
 }
@@ -664,8 +658,8 @@ export function prepareArtifactHtml(html: string, deadline = Infinity): Prepared
     if (err instanceof TooManyAttributes) return { kind: "too_many_attributes" };
     if (err instanceof TooManyNodes) return { kind: "too_many_nodes" };
     if (err instanceof TooLarge) return { kind: "too_large" };
-    // The serializer recurses once per level of nesting; the parser does not, so a document
-    // can parse into a tree too deep to write back.
+    // Neither parse5 nor the walks here recurse per level of nesting, so no document is known to
+    // get here: a stack overflow would mean one of them started to.
     if (err instanceof RangeError) return { kind: "too_deep" };
     throw err;
   } finally {

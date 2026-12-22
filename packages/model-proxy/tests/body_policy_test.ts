@@ -46,7 +46,7 @@ const schema = {
   },
 };
 
-test("what pi 1.6.1 sends passes, for each shape", () => {
+test("what pi 1.11.0 sends passes, for each shape", () => {
   assertEquals(
     refused("anthropic-messages", {
       model: "claude-sonnet-5",

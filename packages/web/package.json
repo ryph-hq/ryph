@@ -20,9 +20,9 @@
     "@ryph/service": "workspace:*",
     "@std/assert": "npm:@jsr/std__assert@1",
     "@std/path": "npm:@jsr/std__path@1",
-    "@zod/zod": "npm:@jsr/zod__zod@^4.4.3",
-    "linkedom": "^0.18.13",
-    "turndown": "^7.2.4",
+    "@zod/zod": "npm:@jsr/zod__zod@^4.6.7",
+    "linkedom": "^0.18.15",
+    "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
     "@ryph/shared": "workspace:*"
   }

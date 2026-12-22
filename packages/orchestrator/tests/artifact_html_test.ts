@@ -36,6 +36,7 @@ import {
   sanitizerCommand,
   sanitizerRuntime,
 } from "../src/adapters/artifact_html/process_preparer.ts";
+import { SLOW_TO_PARSE } from "./_slow_html.ts";
 
 type Node = DefaultTreeAdapterMap["node"];
 type Element = DefaultTreeAdapterMap["element"];
@@ -267,7 +268,7 @@ test("served: text that only looks like those tags is kept, as text", () => {
       ],
       [
         `<div data-html='<meta http-equiv="refresh">'></div>`,
-        `data-html="<meta http-equiv=&quot;refresh&quot;>"`,
+        `data-html="&lt;meta http-equiv=&quot;refresh&quot;&gt;"`,
       ],
       // An SVG with a title and a style keeps both.
       [
@@ -391,9 +392,12 @@ test("serve: tokens are filled with data URIs up to the inline budget; the rest 
 // Crafted documents, and the process that bounds them
 // ---------------------------------------------------------------------------
 
-test("served: a tree too deep to write back is refused, not overflowed", () => {
-  assertEquals(prepareArtifactHtml("<span>".repeat(20_000)).kind, "too_deep");
-  assertEquals(prepareArtifactHtml("<span>".repeat(400)).kind, "ok");
+test("served: a deep tree is written back whole, not overflowed", () => {
+  // One level per node, up to about the node cap: nothing may recurse per level.
+  const depth = 240_000;
+  const out = prepareArtifactHtml("<span>".repeat(depth));
+  assert(out.kind === "ok");
+  assert(out.served.endsWith("</span>".repeat(depth) + "</body></html>"));
 });
 
 test("served: a parse that would build more than MAX_TREE_NODES nodes is refused as it builds", () => {
@@ -429,9 +433,7 @@ test("served: a serialization past the served cap is refused as it is written", 
 });
 
 test("served: the parse stops itself at its deadline", () => {
-  // Nested SVG then stray end tags: each end tag walks the whole open-element stack.
-  const crafted = "<svg>" + "<g>".repeat(60_000) + "</q>".repeat(60_000);
-  const stopped = cpuTimed(() => prepareArtifactHtml(crafted, performance.now() + 100));
+  const stopped = cpuTimed(() => prepareArtifactHtml(SLOW_TO_PARSE, performance.now() + 100));
   assertEquals(stopped.value.kind, "too_complex");
   assert(stopped.ms < 1_000, `stopped after ${stopped.ms} ms of CPU`);
 });
@@ -568,15 +570,14 @@ test("process: makes the served document off the event loop, under its budget, a
     assertEquals(ok.kind, "ok", `killed: ${killed}`);
     assert(ok.kind === "ok" && ok.refs.length === 1 && ok.served.includes(ARTIFACT_PREAMBLE));
 
-    const crafted = "<svg>" + "<g>".repeat(100_000) + "</q>".repeat(100_000);
     const started = performance.now();
     // The event loop keeps turning while the process parses.
     let ticks = 0;
     const timer = setInterval(() => ticks++, 10);
     const [slow, sameRun, other, third] = await Promise.all([
-      prepare("r-1", crafted),
+      prepare("r-1", SLOW_TO_PARSE),
       prepare("r-1", "<p>again</p>"),
-      prepare("r-2", crafted),
+      prepare("r-2", SLOW_TO_PARSE),
       prepare("r-3", "<p>third</p>"),
     ]);
     clearInterval(timer);
@@ -812,8 +813,7 @@ test("process: without a node that confines it, the sanitizer runs unconfined, s
     };
     const ok = await prepare(`<p>hi</p><img src="${REF_A}">`);
     assert(ok.kind === "ok" && ok.refs[0] === REF_A && ok.served.includes(ARTIFACT_PREAMBLE));
-    const crafted = "<svg>" + "<g>".repeat(100_000) + "</q>".repeat(100_000);
-    assertEquals((await prepare(crafted)).kind, "too_complex");
+    assertEquals((await prepare(SLOW_TO_PARSE)).kind, "too_complex");
   } finally {
     preparer.close();
   }

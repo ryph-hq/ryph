@@ -64,7 +64,7 @@ left on the current document (a main-frame navigation resets that floor; a colle
 out records the usage it found, so the next report does not ask again).
 
 **Element refs are Playwright's own.** `snapshot` is `page.ariaSnapshot({ mode: "ai" })` — public
-API in playwright-core 1.63, the same tree `@playwright/mcp` serves — which prints each interactive
+API in playwright-core 1.66, the same tree `@playwright/mcp` serves — which prints each interactive
 element with a ref (`button "Save" [ref=e12]`, `f1e3` inside a frame), and the tools resolve a ref
 with the `aria-ref=` selector engine, which looks it up in the last snapshot taken of that frame. So
 a ref is good until the next snapshot, and every page-mutating tool answers with a fresh one. A ref

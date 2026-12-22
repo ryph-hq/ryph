@@ -23,14 +23,14 @@
     "@ryph/sealed": "workspace:*",
     "@ryph/service": "workspace:*",
     "@ryph/shared": "workspace:*",
-    "@simplewebauthn/server": "^13.2.2",
+    "@simplewebauthn/server": "^13.3.3",
     "@std/assert": "npm:@jsr/std__assert@1",
     "@std/path": "npm:@jsr/std__path@1",
-    "@zod/zod": "npm:@jsr/zod__zod@^4.4.3",
+    "@zod/zod": "npm:@jsr/zod__zod@^4.6.7",
     "drizzle-kit": "0.31.11",
     "drizzle-orm": "^0.45.4",
-    "jose": "^6.1.0",
-    "nodemailer": "^10.6.1",
-    "postgres": "^3.4.9"
+    "jose": "^6.3.1",
+    "nodemailer": "^10.6.11",
+    "postgres": "^3.4.11"
   }
 }

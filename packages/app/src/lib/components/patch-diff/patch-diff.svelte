@@ -27,7 +27,7 @@ let { id, diff, truncated, omitted, moreOmitted }: {
 // The parse is only the text split into files and hunks; the highlighting is each file's own,
 // and happens as it scrolls into view.
 const files = $derived(
-  inTreeOrder(parsePatchFiles(diff, id).flatMap((patch) => patch.files)),
+  inTreeOrder(parsePatchFiles(diff, { cacheKeyPrefix: id }).flatMap((patch) => patch.files)),
 );
 // Each path once: a path that changed kind (a file become a symlink) is a deletion and an addition
 // of the same name, two diffs but one entry in the tree.
