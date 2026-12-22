@@ -145,7 +145,7 @@ describe("reported usage", () => {
 });
 
 describe("where the costs come from", () => {
-  const source = "pi-ai 1.6.1 model catalogue";
+  const source = "pi-ai 1.11.0 model catalogue";
 
   it("says list-price estimates when nothing was billed", () => {
     const t = usageTotalsSchema.parse(totals);

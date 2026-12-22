@@ -1,7 +1,7 @@
 // The price list: USD per million tokens, per provider, per model id.
 //
 // Sourced from the model data bundled with @earendil-works/pi-ai, the pi release the agent image
-// installs (`providers/data/{anthropic,openai}.json`; last refreshed from 1.6.1 on 2026-11-27),
+// installs (`providers/data/{anthropic,openai}.json`; last refreshed from 1.11.0 on 2026-12-22),
 // and hand-kept between refreshes: a new model or a price change is a one-line edit, and because
 // pricing is applied at read time, an edit re-prices the whole trail, history included.
 //
@@ -14,7 +14,7 @@
 import type { ModelPrice } from "./pricing.ts";
 
 /** Where the numbers below came from, as the usage surface reports it. */
-export const PRICING_SOURCE = "pi-ai 1.6.1 model catalogue, 2026-11-27";
+export const PRICING_SOURCE = "pi-ai 1.11.0 model catalogue, 2026-12-22";
 
 export const PRICE_CATALOGUE: Readonly<Record<string, Readonly<Record<string, ModelPrice>>>> = {
   anthropic: {
@@ -43,11 +43,13 @@ export const PRICE_CATALOGUE: Readonly<Record<string, Readonly<Record<string, Mo
     "claude-opus-4-8": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
     "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
     "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+    "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
     "claude-sonnet-4-5": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     "claude-sonnet-4-5-20250929": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
     "claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
     "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+    "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
   },
   openai: {
     "chat-latest": { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 0 },
@@ -136,14 +138,34 @@ export const PRICE_CATALOGUE: Readonly<Record<string, Readonly<Record<string, Mo
       cacheWrite: 12.5,
       tiers: [{ inputTokensAbove: 272000, input: 20, output: 75, cacheRead: 2, cacheWrite: 25 }],
     },
+    "gpt-6-astra-healthcare": {
+      input: 10,
+      output: 50,
+      cacheRead: 1,
+      cacheWrite: 0,
+      tiers: [{ inputTokensAbove: 272000, input: 20, output: 75, cacheRead: 2, cacheWrite: 0 }],
+    },
     "gpt-6-cyber": {
       input: 20,
       output: 100,
       cacheRead: 2,
       cacheWrite: 25,
-      tiers: [{ inputTokensAbove: 272000, input: 40, output: 150, cacheRead: 4, cacheWrite: 25 }],
+      tiers: [{ inputTokensAbove: 272000, input: 40, output: 150, cacheRead: 4, cacheWrite: 50 }],
     },
     "gpt-6-luna": {
+      input: 0.1,
+      output: 0.5,
+      cacheRead: 0.01,
+      cacheWrite: 0.125,
+      tiers: [{
+        inputTokensAbove: 272000,
+        input: 0.2,
+        output: 0.75,
+        cacheRead: 0.02,
+        cacheWrite: 0.25,
+      }],
+    },
+    "gpt-6-luna-healthcare": {
       input: 0.1,
       output: 0.5,
       cacheRead: 0.01,
@@ -170,7 +192,21 @@ export const PRICE_CATALOGUE: Readonly<Record<string, Readonly<Record<string, Mo
       cacheWrite: 2.5,
       tiers: [{ inputTokensAbove: 272000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 }],
     },
+    "gpt-6.1-sol-healthcare": {
+      input: 2,
+      output: 10,
+      cacheRead: 0.1,
+      cacheWrite: 0,
+      tiers: [{ inputTokensAbove: 272000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 0 }],
+    },
     "gpt-6.1-terra": {
+      input: 1,
+      output: 5,
+      cacheRead: 0.05,
+      cacheWrite: 1.25,
+      tiers: [{ inputTokensAbove: 272000, input: 2, output: 7.5, cacheRead: 0.1, cacheWrite: 2.5 }],
+    },
+    "gpt-6.1-terra-healthcare": {
       input: 1,
       output: 5,
       cacheRead: 0.05,
@@ -184,6 +220,13 @@ export const PRICE_CATALOGUE: Readonly<Record<string, Readonly<Record<string, Mo
       cacheWrite: 10,
       tiers: [{ inputTokensAbove: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
     },
+    "gpt-6.2-astra-healthcare": {
+      input: 8,
+      output: 40,
+      cacheRead: 0.4,
+      cacheWrite: 10,
+      tiers: [{ inputTokensAbove: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
+    },
     "gpt-6.2-sol": {
       input: 2,
       output: 10,
@@ -191,12 +234,33 @@ export const PRICE_CATALOGUE: Readonly<Record<string, Readonly<Record<string, Mo
       cacheWrite: 2.5,
       tiers: [{ inputTokensAbove: 272000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 }],
     },
-    "gpt-daybreak-blue-latest": {
-      input: 4,
-      output: 20,
+    "gpt-6.2-sol-healthcare": {
+      input: 2,
+      output: 10,
+      cacheRead: 0.1,
+      cacheWrite: 2.5,
+      tiers: [{ inputTokensAbove: 272000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5 }],
+    },
+    "gpt-6.3-astra": {
+      input: 8,
+      output: 40,
       cacheRead: 0.4,
-      cacheWrite: 5,
-      tiers: [{ inputTokensAbove: 272000, input: 8, output: 30, cacheRead: 0.8, cacheWrite: 10 }],
+      cacheWrite: 10,
+      tiers: [{ inputTokensAbove: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
+    },
+    "gpt-6.3-astra-healthcare": {
+      input: 8,
+      output: 40,
+      cacheRead: 0.4,
+      cacheWrite: 10,
+      tiers: [{ inputTokensAbove: 272000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }],
+    },
+    "gpt-daybreak-blue-latest": {
+      input: 5,
+      output: 30,
+      cacheRead: 0.5,
+      cacheWrite: 6.25,
+      tiers: [{ inputTokensAbove: 272000, input: 10, output: 45, cacheRead: 1, cacheWrite: 12.5 }],
     },
     "gpt-daybreak-red-latest": { input: 12.5, output: 75, cacheRead: 1.25, cacheWrite: 15.625 },
     "o1": { input: 15, output: 60, cacheRead: 7.5, cacheWrite: 0 },

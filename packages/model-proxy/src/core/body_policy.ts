@@ -15,7 +15,7 @@
 // stripped: a run whose tool or image silently vanished would only find out from the model's
 // confusion.
 //
-// What pi 1.6.1 sends, which this must keep passing (pi-ai's anthropic-messages,
+// What pi 1.11.0 sends, which this must keep passing (pi-ai's anthropic-messages,
 // openai-responses-shared and openai-completions): Anthropic tools with no `type` (client tools),
 // `tool_addition` blocks carrying the same, images as `source: {type: "base64"}`; OpenAI
 // Responses `function`/`custom` tools, top-level and in `additional_tools` and client

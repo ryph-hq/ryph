@@ -39,7 +39,7 @@
     "@ryph/webhooks": "workspace:*",
     "@std/assert": "npm:@jsr/std__assert@1",
     "@std/path": "npm:@jsr/std__path@1",
-    "@zod/zod": "npm:@jsr/zod__zod@^4.4.3",
+    "@zod/zod": "npm:@jsr/zod__zod@^4.6.7",
     "drizzle-kit": "0.31.11",
     "@ryph/shared": "workspace:*"
   }

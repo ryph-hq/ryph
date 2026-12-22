@@ -34,7 +34,7 @@
 #     --build-arg RYPH_VERSION=$(git rev-parse --short=12 HEAD) -t ryph-harness:dev .
 # or with `bun run agent-image`, which builds it between the universal image and ryph-agent.
 
-ARG NODE_VERSION=24.22.3
+ARG NODE_VERSION=24.24.0
 
 # ── tini, the run's PID 1 ─────────────────────────────────────────────────────────────────────
 # The upstream static release, pinned by checksum: the harness tag hashes this file, so the

@@ -66,7 +66,7 @@ in the hour before (429, saying when it can publish again: when the oldest of th
 old). Every document that gets this far is an attempt, recorded before it is sanitized, refused or
 not. Then what the sanitizer says: not finished within its 3 s budget, an element with more than 256
 attributes, a parse building more than 250,000 nodes, a served document certain to pass 4 MiB as it
-is written, nested too deep to write back, or not settling (400, saying which: below). Then a served
+is written, overflowing the stack, or not settling (400, saying which: below). Then a served
 document over 4 MiB in UTF-8 before its images are inlined (400; the parse can grow a document, as
 misnested formatting elements are rebuilt in every block they span: 13.7 KB served as 2.9 MB; the
 sanitizer counts UTF-16 code units as it writes, this is the exact byte check). Then more than 20
@@ -301,10 +301,10 @@ for minutes in parse5's tokenizer, stray `<html>` tags each adding theirs for 15
 nodes per parse, counting attributes and re-opened formatting elements (14.6 KB of 1,000 `<div>`s
 and 300 distinct `<b a=…>` built 300,000 elements and 600+ MB; real pages stay under it: the skill's
 template is 428 nodes, a 1.8 MiB Chart.js/D3 page 164,028, 2 MiB of table rows 225,782); every
-serialization stops once it is certain to pass the 4 MiB served cap; the strings parse5 builds a
-character at a time (text, attributes, every comment state) are flattened as they grow; HTML's
-whitespace is trimmed by index, not by a regex that is quadratic on interior spaces; and an
-attribute list the parser shares among re-opened copies of one element is rewritten once.
+serialization stops once it is certain to pass the 4 MiB served cap; the strings parse5 builds piece
+by piece (text, attributes, comments, names) are flattened as they grow; HTML's whitespace is
+trimmed by index, not by a regex that is quadratic on interior spaces; and an attribute list the
+parser shares among re-opened copies of one element is rewritten once.
 
 Measured under Deno 2.9.5 (macOS arm64 under `deno run`, and the control-plane image on Docker
 Desktop linux/arm64 with the entrypoint's exact permissions) on the reviews' adversarial corpus,
@@ -333,8 +333,9 @@ too (perf/compose.perf.yaml). The entrypoint sets the supervisor's and its sanit
 `oom_score_adj` to 1000, so when the node (or the docker host) runs short the kernel kills them
 first and pressure costs a publish (`too_complex`). At the container's own limit on Kubernetes it
 does not: with cgroup v2 the kubelet sets `memory.oom.group`, so that OOM kills the whole container,
-control plane included. The serializer recurses once per level of nesting, so a tree deeper than it
-can walk (about 2,000 levels; browsers stop nesting at 512) is refused as too deep.
+control plane included. Nothing recurses per level of nesting (parse5's serializer did until 8.0),
+so a deep tree is bounded by the node cap alone; a stack overflow would still be refused as too
+deep.
 
 **At serve**, the content route only fills the tokens: one linear pass replacing each
 `ryph-img:<ref>` whose image the version holds with its `data:` URI, read from the attachment store

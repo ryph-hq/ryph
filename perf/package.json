@@ -9,6 +9,6 @@
   "dependencies": {
     "@ryph/process": "workspace:*",
     "@std/cli": "npm:@jsr/std__cli@1",
-    "postgres": "^3.4.9"
+    "postgres": "^3.4.11"
   }
 }
