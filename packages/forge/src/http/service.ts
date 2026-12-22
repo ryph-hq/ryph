@@ -13,7 +13,8 @@
 //   submission converges on the same PR, never a second one
 // - the reads of a repo's contents read ONE FIXED PATH each out of the local cache entry — the
 //   services file's bytes, the checks file's bytes, and the `.ryph/` directory's tree id (an id,
-//   never content) — and ONE FIXED PREFIX, `.agents/skills/`, for the org skills repo's sync,
+//   never content; beside it the blob id, never content either, of the environment's Dockerfile,
+//   which an admin may have picked elsewhere in the repo) — and ONE FIXED PREFIX, `.agents/skills/`, for the org skills repo's sync,
 //   whose every path is one the tree listing returned. This surface holds an installation token
 //   for every connected repo; a general file-read API on it would be a general repo-read API on
 //   all of them. The one read wider than a fixed path is a patch's diff, pinned to the bundle
@@ -72,6 +73,7 @@ import {
 import { readSkillsTree } from "../helpers/skill_tree.ts";
 import { describeLocalRepo } from "../helpers/local_repo.ts";
 import { changeRequestHeadRef, isChangeRequestHeadName, normalizeBaseRef } from "@ryph/shared/refs";
+import { DEFAULT_DOCKERFILE } from "@ryph/shared/repo-files";
 import { ImageRefError, imageStyleOf, type RenderedBody, renderImages } from "../core/images.ts";
 import type { BranchKind, ForgeProvider, RepoCoords } from "../core/types.ts";
 import { type Credential, UpstreamRefused } from "../ports/repo_cache.ts";
@@ -801,7 +803,8 @@ export function serviceRoutes(
   /**
    * The `.ryph/` tree id at a commit or a branch — what an environment is keyed on. The second
    * read out of a repo's contents this surface makes, and narrower than the first: ONE FIXED
-   * PATH (`RYPH_DIR`), and an object id comes back, never a byte of what is under it. The id is
+   * PATH (`RYPH_DIR`), and an object id comes back, never a byte of what is under it (as it does
+   * for `dockerfile`, a Dockerfile picked elsewhere in the repo). The id is
    * enough to answer "did the repo's machine definition change?", and the Dockerfile's own blob
    * id "did the machine itself change?". It is the id of the tree without the files no build
    * reads (`RYPH_NOT_BUILT`), so a change to checks.yml alone moves no environment. A `.ryph/` of
@@ -817,7 +820,7 @@ export function serviceRoutes(
     if (denied) return denied;
     const body = await parse(req, RyphTreeRequestSchema);
     if (!body.ok) return body.res;
-    const { repo, url, commitOrRef } = body.data;
+    const { repo, url, commitOrRef, dockerfile: picked } = body.data;
     const upstream = await upstreamOf(repo, url);
     if (upstream instanceof Response) return upstream;
 
@@ -862,9 +865,9 @@ export function serviceRoutes(
       // universal image while the first build runs or has to wait for it; the id says whether
       // the machine changed when something else under `.ryph/` did, which decides whether a
       // rebuild may start warm.
-      const dockerfileBlob = tree === null
+      const dockerfileBlob = tree === null && picked === undefined
         ? null
-        : await readBlobId({ dir, commit, path: `${RYPH_DIR}/Dockerfile`, git: gitExec });
+        : await readBlobId({ dir, commit, path: picked ?? DEFAULT_DOCKERFILE, git: gitExec });
       const dockerfile = dockerfileBlob !== null;
       diag.debug("service.ryph_tree_read", { commit, tree, dockerfile });
       return json(200, { commit, tree, fullTree, dockerfile, dockerfileBlob });
@@ -890,7 +893,7 @@ export function serviceRoutes(
     if (denied) return denied;
     const body = await parse(req, RyphBaseRequestSchema);
     if (!body.ok) return body.res;
-    const { repo, url, head, base } = body.data;
+    const { repo, url, head, base, dockerfile } = body.data;
     try {
       normalizeBaseRef(base);
     } catch (err) {
@@ -924,9 +927,21 @@ export function serviceRoutes(
       }
       if (mergeBase === null) {
         diag.debug("service.ryph_base_read", { head, base: baseCommit, mergeBase });
-        return json(200, { base: baseCommit, mergeBase: null, tree: null, changed: [] });
+        return json(200, {
+          base: baseCommit,
+          mergeBase: null,
+          tree: null,
+          dockerfileBlob: null,
+          changed: [],
+        });
       }
       const tree = await ryphTreeAt(dir, mergeBase);
+      const dockerfileBlob = await readBlobId({
+        dir,
+        commit: mergeBase,
+        path: dockerfile ?? DEFAULT_DOCKERFILE,
+        git: gitExec,
+      });
       const names = await gitExec(
         dir,
         "diff",
@@ -939,13 +954,17 @@ export function serviceRoutes(
         head,
         "--",
         `${RYPH_DIR}/`,
+        ...(dockerfile === undefined ? [] : [dockerfile]),
       );
       // `-z`: names come NUL-separated and verbatim, never C-quoted (`".ryph/a b"`).
       const changed = names.split("\0")
-        .filter((name) => name !== "" && !RYPH_NOT_BUILT.has(name.slice(RYPH_DIR.length + 1)))
+        .filter((name) =>
+          name !== "" &&
+          (name === dockerfile || !RYPH_NOT_BUILT.has(name.slice(RYPH_DIR.length + 1)))
+        )
         .slice(0, MAX_RYPH_CHANGED);
       diag.debug("service.ryph_base_read", { head, base: baseCommit, mergeBase, tree });
-      return json(200, { base: baseCommit, mergeBase, tree, changed });
+      return json(200, { base: baseCommit, mergeBase, tree, dockerfileBlob, changed });
     } catch (err) {
       diag.warn("service.ryph_base_unreadable", { head, base: baseCommit, err: String(err) });
       return json(502, { error: `${head}'s merge base could not be read from the cache` });

@@ -11,6 +11,8 @@ import { can } from "@ryph/auth";
 import type { Principal, WiredDeps } from "../app.ts";
 import { refuseUnless } from "@ryph/auth/gates";
 import { json, parseBody, type Route, route } from "@ryph/shared/http";
+import { DEFAULT_DOCKERFILE } from "@ryph/shared/repo-files";
+import { forgeRepoRef } from "../../core/forge_repo.ts";
 import { repoAccess } from "./repo_access.ts";
 
 /** The `workspace_repos_by_path` index refusing a duplicate — the photo finish on a path. */
@@ -59,6 +61,7 @@ export function workspaceRoutes(deps: WiredDeps): Route[] {
       description: body.data.description?.trim() ? body.data.description.trim() : null,
       sizeClass: null,
       environmentRepoId: null,
+      environmentDockerfile: null,
       archivedAt: null,
       createdAt: at,
       updatedAt: at,
@@ -164,27 +167,8 @@ export function workspaceRoutes(deps: WiredDeps): Route[] {
       const refusedSize = refuseSizeClass(caller, body.data.sizeClass);
       if (refusedSize) return refusedSize;
     }
-    // Which member's Dockerfile builds the workspace's machine: `resources:manage` too — a build
-    // spends the operator's money, and the choice is what every workspace run starts on. Only a
-    // member can be named: a repo outside the workspace is not in its checkout to build from.
-    if (body.data.environmentRepoId !== undefined) {
-      const refusedRepo = refuseUnless(
-        caller,
-        "resources:manage",
-        "changing a workspace's environment repo",
-      );
-      if (refusedRepo) return refusedRepo;
-      const chosen = body.data.environmentRepoId;
-      if (
-        chosen !== null &&
-        !(await store.listWorkspaceRepos(workspace.id)).some((m) => m.connectedRepoId === chosen)
-      ) {
-        return json(400, {
-          error: `${chosen} is not a member of workspace "${workspace.name}" — only a member's ` +
-            ".ryph/Dockerfile can define its machine",
-        });
-      }
-    }
+    const source = await environmentSource(caller, workspace, body.data);
+    if (source instanceof Response) return source;
     const fields = {
       name: body.data.name ?? workspace.name,
       // `null` clears the description; absent leaves it alone.
@@ -192,15 +176,101 @@ export function workspaceRoutes(deps: WiredDeps): Route[] {
         ? workspace.description
         : (body.data.description?.trim() ? body.data.description.trim() : null),
       sizeClass: body.data.sizeClass === undefined ? workspace.sizeClass : body.data.sizeClass,
-      environmentRepoId: body.data.environmentRepoId === undefined
-        ? workspace.environmentRepoId
-        : body.data.environmentRepoId,
+      ...source,
       updatedAt: nowIso(),
     };
     if (!await store.updateWorkspace(workspace.id, fields)) {
       return json(409, { error: "workspace is archived" });
     }
+    if (
+      source.environmentRepoId !== workspace.environmentRepoId ||
+      source.environmentDockerfile !== workspace.environmentDockerfile
+    ) await rebuildFromNewSource(workspace.id);
     return json(200, await describeWorkspace({ ...workspace, ...fields }, caller));
+  };
+
+  /**
+   * Where the workspace's Dockerfile comes from after this PATCH, or the refusal to send.
+   * `resources:manage` on top of managing the workspace: a build spends the operator's money, and
+   * the choice is what every workspace run starts on. A repo that is not a member needs admin
+   * too, as joining would: what it holds ends up in the machine of people who may not read it.
+   *
+   * A file named by hand, or one in a repo picked for nothing else, is looked up now: a typo is an
+   * answer to the person making it, not a build that never comes.
+   */
+  const environmentSource = async (
+    caller: Principal,
+    workspace: Workspace,
+    asked: { environmentRepoId?: string | null; environmentDockerfile?: string | null },
+  ): Promise<Pick<Workspace, "environmentRepoId" | "environmentDockerfile"> | Response> => {
+    if (asked.environmentRepoId === undefined && asked.environmentDockerfile === undefined) {
+      return {
+        environmentRepoId: workspace.environmentRepoId,
+        environmentDockerfile: workspace.environmentDockerfile,
+      };
+    }
+    const denied = refuseUnless(
+      caller,
+      "resources:manage",
+      "changing where a workspace's Dockerfile comes from",
+    );
+    if (denied) return denied;
+    const environmentRepoId = asked.environmentRepoId === undefined
+      ? workspace.environmentRepoId
+      : asked.environmentRepoId;
+    // Another repo's path means nothing here, so a new repo starts at its own default.
+    const environmentDockerfile = (asked.environmentDockerfile ?? DEFAULT_DOCKERFILE) ===
+        DEFAULT_DOCKERFILE
+      ? null
+      : asked.environmentDockerfile!;
+    if (environmentRepoId === null) {
+      return environmentDockerfile === null
+        ? { environmentRepoId, environmentDockerfile }
+        : json(400, { error: "name the repository the Dockerfile is in (environmentRepoId)" });
+    }
+    const repo = await store.getConnectedRepo(environmentRepoId);
+    if (repo === null) return json(400, { error: `${environmentRepoId} is not a connected repo` });
+    if (repo.archivedAt !== null) return json(409, { error: "connected repo is disconnected" });
+    const member = (await store.listWorkspaceRepos(workspace.id))
+      .find((m) => m.connectedRepoId === repo.id);
+    if (member === undefined) {
+      const refused = await refuseRepoPermissionHere(caller, repo, "admin");
+      if (refused) return refused;
+    }
+    if (member !== undefined && environmentDockerfile === null) {
+      return { environmentRepoId, environmentDockerfile };
+    }
+    if (!deps.forge) return json(503, { error: "the forge is not available" });
+    const path = environmentDockerfile ?? DEFAULT_DOCKERFILE;
+    const ref = member?.ref ?? repo.defaultBranch;
+    let found: boolean;
+    try {
+      found = (await deps.forge.ryphTree(forgeRepoRef(repo), repo.url, ref, path)).dockerfile;
+    } catch (err) {
+      deps.diag.warn("workspaces.dockerfile_unreadable", {
+        connectedRepoId: repo.id,
+        err: String(err),
+      });
+      return json(503, { error: `the forge could not read ${repo.repoRef} — try again` });
+    }
+    if (!found) return json(400, { error: `${repo.repoRef} has no file ${path} on ${ref}` });
+    return { environmentRepoId, environmentDockerfile };
+  };
+
+  /** A new Dockerfile is a new machine: built now, not at the next push or hourly reconcile. */
+  const rebuildFromNewSource = async (workspaceId: string): Promise<void> => {
+    const service = deps.environments;
+    if (!service || !service.enabled || service.refusedReason !== null) return;
+    const subject = await service.loadSubject("workspace", workspaceId);
+    if (subject === null) return;
+    // Not awaited: it reads every member off the forge, and the setting is already saved.
+    service.refreshSubject(
+      subject,
+      "manual",
+      "the workspace was pointed at another Dockerfile",
+    ).catch((err) =>
+      deps.diag.warn("workspaces.environment_refresh_failed", { workspaceId, err: String(err) })
+    );
   };
 
   /**

@@ -77,6 +77,7 @@ import {
 import type { ChatContinuedThreadOutcome, ChatThreadOutcome } from "./ports/chat_access.ts";
 import { isLineName, MAX_LINES_PER_REPO } from "@ryph/shared/lines";
 import { isBranchRef, isGitRefName } from "@ryph/shared/refs";
+import { isRepoFilePath } from "@ryph/shared/repo-files";
 
 const MAX_LEN = 100_000;
 
@@ -724,9 +725,16 @@ export const UpdateWorkspaceSchema = z.object({
   description: repoDescription.nullable().optional(),
   /** Admin only; `null` returns the workspace to the deployment default. */
   sizeClass: sizeClass.optional(),
-  /** Admin only: the member whose `.ryph/Dockerfile` defines the workspace's machine. `null`
-   * returns it to the default, the first member. */
+  /** Admin only: the connected repo whose Dockerfile defines the workspace's machine, a member or
+   * not. `null` returns it to the default, the first member's `.ryph/Dockerfile`. */
   environmentRepoId: mintedId.nullable().optional(),
+  /** Admin only: which Dockerfile of that repo, as a path from its root. `null`, or absent beside
+   * an `environmentRepoId`: `.ryph/Dockerfile`. */
+  environmentDockerfile: z.string().trim()
+    .refine(isRepoFilePath, {
+      error: "must be a file's path from the repository's root, like images/web/Dockerfile",
+    })
+    .nullable().optional(),
 });
 
 /** What POST /v1/workspaces/:id/repos accepts: a connected repo, and how it is checked out.

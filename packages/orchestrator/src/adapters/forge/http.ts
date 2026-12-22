@@ -1337,8 +1337,13 @@ export function httpForge(
       }
     },
 
-    async ryphTree(repo, url, commitOrRef): Promise<RyphTree> {
-      const body = await environmentRead("ryph-tree", { repo, url, commitOrRef });
+    async ryphTree(repo, url, commitOrRef, picked): Promise<RyphTree> {
+      const body = await environmentRead("ryph-tree", {
+        repo,
+        url,
+        commitOrRef,
+        ...(picked === undefined ? {} : { dockerfile: picked }),
+      });
       if (
         typeof body.commit !== "string" || !COMMIT.test(body.commit) ||
         !(body.tree === null || (typeof body.tree === "string" && COMMIT.test(body.tree))) ||
@@ -1352,7 +1357,7 @@ export function httpForge(
       ) {
         throw new Error("the forge's ryph-tree answer is malformed");
       }
-      const dockerfile = body.tree !== null && body.dockerfile;
+      const dockerfile = (picked !== undefined || body.tree !== null) && body.dockerfile;
       return {
         commit: body.commit,
         tree: body.tree,
@@ -1362,13 +1367,24 @@ export function httpForge(
       };
     },
 
-    async ryphBase(repo, url, head, base): Promise<RyphBase> {
-      const body = await environmentRead("ryph-base", { repo, url, head, base });
+    async ryphBase(repo, url, head, base, picked): Promise<RyphBase> {
+      const body = await environmentRead("ryph-base", {
+        repo,
+        url,
+        head,
+        base,
+        ...(picked === undefined ? {} : { dockerfile: picked }),
+      });
       const id = (v: unknown) => typeof v === "string" && COMMIT.test(v);
       if (
         !id(body.base) || !(body.mergeBase === null || id(body.mergeBase)) ||
-        !(body.tree === null || id(body.tree)) || !Array.isArray(body.changed) ||
-        !body.changed.every((p: unknown) => typeof p === "string" && p.startsWith(".ryph/"))
+        !(body.tree === null || id(body.tree)) ||
+        !(body.dockerfileBlob === undefined || body.dockerfileBlob === null ||
+          id(body.dockerfileBlob)) ||
+        !Array.isArray(body.changed) ||
+        !body.changed.every((p: unknown) =>
+          typeof p === "string" && (p.startsWith(".ryph/") || p === picked)
+        )
       ) {
         throw new Error("the forge's ryph-base answer is malformed");
       }
@@ -1376,6 +1392,7 @@ export function httpForge(
         base: body.base,
         mergeBase: body.mergeBase,
         tree: body.mergeBase === null ? null : body.tree,
+        ...(body.dockerfileBlob === undefined ? {} : { dockerfileBlob: body.dockerfileBlob }),
         changed: body.mergeBase === null ? [] : body.changed.slice(0, 50),
       };
     },

@@ -25,7 +25,7 @@ import * as Select from "#lib/components/ui/select/index.ts";
 import { Separator } from "#lib/components/ui/separator/index.ts";
 import { Spinner } from "#lib/components/ui/spinner/index.ts";
 import { Textarea } from "#lib/components/ui/textarea/index.ts";
-import { ignoredDockerfiles } from "#lib/utils/environments.ts";
+import { ignoredDockerfiles, missingDockerfile } from "#lib/utils/environments.ts";
 import { forgeRepoLabel } from "#lib/utils/forge.ts";
 import ArchiveIcon from "@lucide/svelte/icons/archive";
 import GitBranchIcon from "@lucide/svelte/icons/git-branch";
@@ -141,10 +141,28 @@ async function remove(member: WorkspaceRepo) {
   }
 }
 
-// ---- which member's Dockerfile defines the machine: an admin's call, like the size ----
+// ---- which Dockerfile defines the machine: an admin's call, like the size. Any connected
+// repository's will do; one outside the workspace is read for that file and never checked out ----
 const FIRST_MEMBER = "__first__";
+const DEFAULT_DOCKERFILE = ".ryph/Dockerfile";
 const env = $derived("error" in data.environment ? null : data.environment);
 const environmentRepoId = $derived(env?.environmentRepoId ?? null);
+const environmentDockerfile = $derived(env?.environmentDockerfile ?? null);
+let sourceRepo = $derived(environmentRepoId ?? FIRST_MEMBER);
+let sourcePath = $derived(environmentDockerfile ?? "");
+let savingSource = $state(false);
+const nextSource = $derived({
+  environmentRepoId: sourceRepo === FIRST_MEMBER ? null : sourceRepo,
+  environmentDockerfile: sourceRepo === FIRST_MEMBER || sourcePath.trim() === DEFAULT_DOCKERFILE
+    ? null
+    : sourcePath.trim() || null,
+});
+const sourceDirty = $derived(
+  nextSource.environmentRepoId !== environmentRepoId ||
+    nextSource.environmentDockerfile !== environmentDockerfile,
+);
+const memberIds = $derived(new Set(ws.repos.map((m) => m.connectedRepoId)));
+const outsideRepos = $derived(data.repos.filter((r) => !r.archivedAt && !memberIds.has(r.id)));
 
 function environmentRepoLabel(id: string | null): string {
   if (id !== null) return repoName(id);
@@ -152,10 +170,11 @@ function environmentRepoLabel(id: string | null): string {
   return first ? `First repository (${repoName(first.connectedRepoId)})` : "First repository";
 }
 
-async function changeEnvironmentRepo(value: string) {
-  const next = value === FIRST_MEMBER ? null : value;
-  if (next === environmentRepoId) return;
-  await save({ environmentRepoId: next }, "Failed to change the environment repository");
+async function saveSource(event: SubmitEvent) {
+  event.preventDefault();
+  savingSource = true;
+  if (await save(nextSource, "Failed to change the Dockerfile")) toast.success("Saved");
+  savingSource = false;
 }
 
 async function changeSize(sizeClass: string | null) {
@@ -317,8 +336,8 @@ async function archive() {
 
   <SettingsSection id="environment" title="Environment">
     {#snippet description()}
-      The image a run starts on: one repository's <code>.ryph/Dockerfile</code>, with every
-      repository checked out and its <code>setup.yml</code> run in order.
+      The image a run starts on: built from one Dockerfile, with every repository checked out and
+      its <code>setup.yml</code> run in order.
     {/snippet}
     <EnvironmentPanel
       subject={{ kind: "workspace", id: ws.workspace.id }}
@@ -329,37 +348,81 @@ async function archive() {
       {#if env !== null && env.enabled && ws.repos.length > 0}
         <Field.Field>
           <Field.FieldLabel for="environment-repo">Dockerfile from</Field.FieldLabel>
-          {#if canManageResources && !archived}
-            <Select.Root
-              type="single"
-              value={environmentRepoId ?? FIRST_MEMBER}
-              onValueChange={changeEnvironmentRepo}
-            >
-              <Select.Trigger id="environment-repo" class="w-full sm:w-96">
-                {environmentRepoLabel(environmentRepoId)}
-              </Select.Trigger>
-              <Select.Content>
-                <Select.Group>
-                  <Select.Item value={FIRST_MEMBER} label={environmentRepoLabel(null)} />
-                  {#each ws.repos as member (member.connectedRepoId)}
-                    <Select.Item
-                      value={member.connectedRepoId}
-                      label={repoName(member.connectedRepoId)}
-                    />
-                  {/each}
-                </Select.Group>
-              </Select.Content>
-            </Select.Root>
+          {#if canManage && canManageResources}
+            <form onsubmit={saveSource} class="flex flex-col gap-3">
+              <Select.Root type="single" bind:value={sourceRepo}>
+                <Select.Trigger id="environment-repo" class="w-full sm:w-96">
+                  <span class="truncate">
+                    {environmentRepoLabel(nextSource.environmentRepoId)}
+                  </span>
+                </Select.Trigger>
+                <Select.Content>
+                  <Select.Group>
+                    <Select.Item value={FIRST_MEMBER} label={environmentRepoLabel(null)} />
+                    {#each ws.repos as member (member.connectedRepoId)}
+                      <Select.Item
+                        value={member.connectedRepoId}
+                        label={repoName(member.connectedRepoId)}
+                      />
+                    {/each}
+                  </Select.Group>
+                  {#if outsideRepos.length > 0}
+                    <Select.Group>
+                      <Select.Label>Not in this workspace</Select.Label>
+                      {#each outsideRepos as repo (repo.id)}
+                        <Select.Item value={repo.id} label={repoName(repo.id)} />
+                      {/each}
+                    </Select.Group>
+                  {/if}
+                </Select.Content>
+              </Select.Root>
+              {#if sourceRepo !== FIRST_MEMBER}
+                <Input
+                  aria-label="Path to the Dockerfile"
+                  class="w-full font-mono sm:w-96"
+                  placeholder={DEFAULT_DOCKERFILE}
+                  autocapitalize="off"
+                  autocomplete="off"
+                  spellcheck={false}
+                  bind:value={sourcePath}
+                />
+                {#if !memberIds.has(sourceRepo)}
+                  <Field.FieldDescription>
+                    Only used to build the image. Runs don't check this repository out.
+                  </Field.FieldDescription>
+                {/if}
+              {/if}
+              {#if sourceDirty}
+                <Button type="submit" size="sm" class="w-fit" disabled={savingSource}>
+                  {#if savingSource}
+                    <Spinner data-icon="inline-start" />
+                  {/if}
+                  Save
+                </Button>
+              {/if}
+            </form>
           {:else}
-            <p class="text-sm font-medium">{environmentRepoLabel(environmentRepoId)}</p>
+            <p class="text-sm font-medium">
+              {environmentRepoLabel(environmentRepoId)}
+              {#if environmentDockerfile}
+                <span class="font-mono text-xs">{environmentDockerfile}</span>
+              {/if}
+            </p>
           {/if}
           <!-- Which members carry a Dockerfile is the forge's answer, which the load streams:
                until it lands this says nothing rather than claiming no other member has one. -->
           {#await data.environmentDefinition then read}
             {@const ignored = ignoredDockerfiles(read)}
+            {@const missing = missingDockerfile(read)}
+            {#if missing}
+              <Field.FieldError>
+                {missing.repoRef} has no <span class="font-mono text-xs">{missing.path}</span>. Runs
+                keep the last image built.
+              </Field.FieldError>
+            {/if}
             {#if ignored !== null && ignored.length > 0}
               <Field.FieldDescription>
-                Also has a Dockerfile, which isn't used:
+                Also has a <code>.ryph/Dockerfile</code>, which isn't used:
                 {#each ignored as file, i (file)}
                   <span class="font-mono text-xs">{file}</span>{i < ignored.length - 1 ? ", " : "."}
                 {/each}

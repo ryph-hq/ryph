@@ -660,6 +660,20 @@ test("a warm build: the machine from the cache, its record checked, warm passes 
   );
 });
 
+test("a picked Dockerfile: its own path and name, in the outside repo's clone", () => {
+  const machineCheckout = { ...buildSpec().checkouts[0], path: "_defs" };
+  const script = buildScript(
+    buildSpec({ dockerfileFrom: "_defs", dockerfile: "envs/shop.Dockerfile", machineCheckout }),
+    scriptOptions(OPTS),
+  );
+  assertStringIncludes(script, "--local context=/work/machine/_defs ");
+  assertStringIncludes(script, "--local dockerfile=/work/machine/_defs/envs ");
+  assertStringIncludes(script, "--opt filename=shop.Dockerfile ");
+  // At the root of a member: the checkout is both directories.
+  const member = buildScript(buildSpec({ dockerfile: "Dockerfile" }), scriptOptions(OPTS));
+  assertStringIncludes(member, "--local dockerfile=/work/checkout/heartwood ");
+});
+
 test("without a Dockerfile the environment builds on the base, and an open registry needs no helper", () => {
   const spec = buildSpec({ dockerfileFrom: null });
   const script = buildScript(spec, scriptOptions({ ...OPTS, registryAuth: "none" }));

@@ -205,6 +205,12 @@ work in a standalone run: assess its setup and checks against the universal imag
 | `services.yml`   | The union of every member's. The same name in two members is one service; two different specs refuse the run |
 | `environment.md` | Each member's own, quoted under its path                                                                     |
 
+An admin can point a workspace at another Dockerfile: another path in a member, or a file in a
+repository outside the workspace, which no run checks out. Members' `.ryph/Dockerfile`s are then all
+ignored in workspace builds, and only a change to the picked file changes the machine. If you need
+something on such a machine and its repository is not in your checkout, say so in your summary
+rather than writing a `.ryph/Dockerfile` that will not be used.
+
 The environment repository's Dockerfile must cover the combined machine requirements. Also write or
 maintain each other member's own Dockerfile when its standalone setup or checks need OS packages,
 CLI tools or a base the universal image lacks. Its Dockerfile is ignored only in workspace builds,

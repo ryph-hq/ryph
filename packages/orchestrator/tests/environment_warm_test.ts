@@ -33,6 +33,7 @@ async function queueApi(
     defaultBranch: ref === "main",
     checkouts: [{ path: "api", connectedRepoId: "cr-api", ref, commit }],
     definition: opts.treeId ?? tree("a"),
+    machineCheckout: null,
     dockerfile: true,
     machine: opts.machine === undefined ? null : opts.machine,
     trigger: "push",

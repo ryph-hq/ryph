@@ -312,7 +312,16 @@ export function memoryTaskStore(): TaskStore {
       const at = workspaceRepos.findIndex((r) =>
         r.workspaceId === workspaceId && r.connectedRepoId === connectedRepoId
       );
-      if (at !== -1) workspaceRepos.splice(at, 1);
+      if (at === -1) return Promise.resolve();
+      workspaceRepos.splice(at, 1);
+      const workspace = workspaces.get(workspaceId);
+      if (workspace?.environmentRepoId === connectedRepoId) {
+        workspaces.set(workspaceId, {
+          ...workspace,
+          environmentRepoId: null,
+          environmentDockerfile: null,
+        });
+      }
       return Promise.resolve();
     },
     createAgent(agent) {

@@ -8,8 +8,11 @@ export type UpdateWorkspaceInput = {
   description?: string | null;
   /** Admin only. Null returns the workspace to the deployment's default class. */
   sizeClass?: string | null;
-  /** Admin only: the member whose `.ryph/Dockerfile` defines the machine. Null is the first. */
+  /** Admin only: the repo whose Dockerfile defines the machine, a member or not. Null is the
+   * first member. */
   environmentRepoId?: string | null;
+  /** Admin only: which file of that repo. Null is `.ryph/Dockerfile`. */
+  environmentDockerfile?: string | null;
 };
 export type AddWorkspaceRepoInput = {
   connectedRepoId: string;

@@ -10,7 +10,8 @@
     "./markdown": "./src/markdown.ts",
     "./mcp": "./src/mcp.ts",
     "./net": "./src/net.ts",
-    "./refs": "./src/refs.ts"
+    "./refs": "./src/refs.ts",
+    "./repo-files": "./src/repo_files.ts"
   },
   "scripts": {
     "test": "bun test --no-env-file --parallel --timeout 60000 tests/",

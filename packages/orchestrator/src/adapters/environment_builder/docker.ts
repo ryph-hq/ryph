@@ -124,8 +124,10 @@ import {
   environmentDockerfile,
   failureLine,
   logTail,
+  MACHINE_DIR,
   MACHINE_RECORD_FILE,
   MACHINE_RECORD_TARGET,
+  machineSource,
   parseSetupWarnings,
   parseToolchains,
   pinnedDigest,
@@ -446,6 +448,8 @@ export async function pruneCacheVersions(stageDir: string, graceMs: number) {
 export interface Workdirs {
   root: string;
   checkout: string;
+  /** Where an environment repo that is not one of the checkouts is cloned under. */
+  machine: string;
   outer: string;
   toolchains: string;
   /** Where an incremental build's machine record is read out to. */
@@ -459,6 +463,7 @@ export function workdirs(root: string): Workdirs {
   return {
     root,
     checkout: `${root}/checkout`,
+    machine: `${root}/${MACHINE_DIR}`,
     outer: `${root}/outer`,
     toolchains: `${root}/toolchains`,
     record: `${root}/record`,
@@ -741,10 +746,11 @@ export function machineArgvs(
     false,
     confined,
   );
-  const machine = spec.dockerfileFrom === null || relayer ? null : [
+  const source = relayer ? null : machineSource(spec, dirs);
+  const machine = source === null ? null : [
     ...common("machine"),
     "-f",
-    `${dirs.checkout}/${spec.dockerfileFrom}/.ryph/Dockerfile`,
+    source.file,
     // Confined, the universal image's public names are contexts, not tags in a store the builder
     // cannot read; and the machine is written out as a layout for the outer passes to take.
     ...(confined === null ? [] : UNIVERSAL_IMAGE_REFS.flatMap((ref) => [
@@ -754,7 +760,7 @@ export function machineArgvs(
     ...(confined === null
       ? ["--tag", machineTag(spec, prefix), "--load"]
       : ["--output", `type=oci,dest=${machineLayout(dirs)},tar=false`]),
-    `${dirs.checkout}/${spec.dockerfileFrom}`,
+    source.context,
   ];
 
   const record = relayer || spec.warmFrom === null ? null : [
@@ -1169,26 +1175,34 @@ export function dockerEnvironmentBuilder(
         }
 
         if (spec.relayerFrom === null) {
-          log.say(`cloning ${spec.checkouts.map((c) => c.path).join(", ")}`);
-          await step("cloning the repositories failed", "bash", [
-            "-c",
-            cloneScript(),
-            "clone",
-            ...cloneArgs(spec),
-          ], {
-            cwd: dirs.checkout,
-            // Git's env and nothing else's: the credential is for this one process. And none of
-            // this machine's git configuration: a filter or hook named there (git-lfs's smudge,
-            // a credential helper) would otherwise run on the host over repo-authored content.
-            env: {
-              ...spec.clone.env,
-              GIT_TERMINAL_PROMPT: "0",
-              GIT_LFS_SKIP_SMUDGE: "1",
-              GIT_CONFIG_GLOBAL: "/dev/null",
-              GIT_CONFIG_NOSYSTEM: "1",
-              GIT_ATTR_NOSYSTEM: "1",
-            },
-          });
+          // The image's checkouts, then the repo the machine is built from when it is none of them.
+          const clones = [{ into: dirs.checkout, checkouts: spec.checkouts }];
+          if (spec.machineCheckout !== null) {
+            await mkdir(dirs.machine);
+            clones.push({ into: dirs.machine, checkouts: [spec.machineCheckout] });
+          }
+          for (const { into, checkouts } of clones) {
+            log.say(`cloning ${checkouts.map((c) => c.path).join(", ")}`);
+            await step("cloning the repositories failed", "bash", [
+              "-c",
+              cloneScript(),
+              "clone",
+              ...cloneArgs(spec, checkouts),
+            ], {
+              cwd: into,
+              // Git's env and nothing else's: the credential is for this one process. And none of
+              // this machine's git configuration: a filter or hook named there (git-lfs's smudge,
+              // a credential helper) would otherwise run on the host over repo-authored content.
+              env: {
+                ...spec.clone.env,
+                GIT_TERMINAL_PROMPT: "0",
+                GIT_LFS_SKIP_SMUDGE: "1",
+                GIT_CONFIG_GLOBAL: "/dev/null",
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_ATTR_NOSYSTEM: "1",
+              },
+            });
+          }
         } else {
           log.say(`re-layering ${spec.relayerFrom} onto ${spec.harnessImage}`);
         }
@@ -1387,9 +1401,9 @@ export function dockerEnvironmentBuilder(
             }
             machineBuilt = true;
           }
-          log.say(`building ${spec.dockerfileFrom}/.ryph/Dockerfile`);
+          log.say(`building ${spec.dockerfileFrom}/${spec.dockerfile}`);
           await step(
-            `building ${spec.dockerfileFrom}'s .ryph/Dockerfile failed`,
+            `building ${spec.dockerfileFrom}'s ${spec.dockerfile} failed`,
             "docker",
             first.machine,
           );

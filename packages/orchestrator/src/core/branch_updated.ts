@@ -3,8 +3,9 @@
 // repo and corrected its recorded default branch; what the move MEANS is decided here: it is
 // the trigger environments hang their default-branch builds on.
 //
-// Two subjects can care: the repo's own environment, and the environment of the workspace it
-// belongs to (whose image bakes every member's checkout). Each is refreshed the same way the
+// Several subjects can care: the repo's own environment, the environment of the workspace it
+// belongs to (whose image bakes every member's checkout), and that of every workspace which takes
+// its Dockerfile from the repo without holding it. Each is refreshed the same way the
 // hourly reconcile refreshes it — the definition changed → build now; only code moved →
 // rebuild at most every RYPH_ENV_REBUILD_INTERVAL — so an event and the backstop cannot
 // disagree about what is due. A workspace's definition is every member's `.ryph/`, so a push
@@ -31,7 +32,7 @@ export type BranchUpdatedEvent = InboundForgeEvent & {
 
 export interface BranchUpdatedDeps {
   diag: Diagnostics;
-  store: Pick<TaskStore, "findWorkspaceRepo">;
+  store: Pick<TaskStore, "findWorkspaceRepo" | "listWorkspaces">;
   /** Null/absent, or off: environments are not built here, so a move means nothing. */
   environments?: EnvironmentService | null;
 }
@@ -54,9 +55,13 @@ export async function onBranchUpdated(
   if (!service || !service.enabled || service.refusedReason !== null) return;
   const subjects = [await service.loadSubject("repo", repo.id)];
   const membership = await deps.store.findWorkspaceRepo(repo.id);
-  if (membership !== null) {
-    subjects.push(await service.loadSubject("workspace", membership.workspaceId));
+  const workspaces = new Set(membership === null ? [] : [membership.workspaceId]);
+  for (const workspace of await deps.store.listWorkspaces()) {
+    if (workspace.archivedAt === null && workspace.environmentRepoId === repo.id) {
+      workspaces.add(workspace.id);
+    }
   }
+  for (const id of workspaces) subjects.push(await service.loadSubject("workspace", id));
   for (const subject of subjects) {
     if (subject === null) continue;
     // A forge that cannot answer throws out of here on purpose: that is "could not ask", and

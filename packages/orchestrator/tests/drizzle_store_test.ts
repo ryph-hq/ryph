@@ -1162,6 +1162,7 @@ test("workspaces: adds and archives serialize on the workspace — no member pas
       description: null,
       sizeClass: null,
       environmentRepoId: null,
+      environmentDockerfile: null,
       archivedAt: null,
       createdAt: T0,
       updatedAt: T0,
@@ -1215,6 +1216,7 @@ test("workspaces: adds and archives serialize on the workspace — no member pas
         description: null,
         sizeClass: null,
         environmentRepoId: null,
+        environmentDockerfile: null,
         updatedAt: T1,
       }),
       false,
@@ -1226,6 +1228,7 @@ test("workspaces: adds and archives serialize on the workspace — no member pas
         description: "d",
         sizeClass: "large",
         environmentRepoId: "cr-1",
+        environmentDockerfile: null,
         updatedAt: T1,
       }),
       true,
@@ -1233,6 +1236,28 @@ test("workspaces: adds and archives serialize on the workspace — no member pas
     assertEquals((await store.getWorkspace("ws-1"))!.name, "renamed");
     assertEquals((await store.getWorkspace("ws-1"))!.sizeClass, "large");
     assertEquals((await store.getWorkspace("ws-1"))!.environmentRepoId, "cr-1");
+
+    // The environment repo leaving is forgotten with its membership; removing a repo that is no
+    // member says nothing about one picked from outside.
+    const picked = (environmentRepoId: string) => ({
+      name: "renamed",
+      description: "d",
+      sizeClass: "large",
+      environmentRepoId,
+      environmentDockerfile: "envs/Dockerfile",
+      updatedAt: T1,
+    });
+    const source = async () => {
+      const ws = (await store.getWorkspace("ws-1"))!;
+      return [ws.environmentRepoId, ws.environmentDockerfile];
+    };
+    await store.updateWorkspace("ws-1", picked("cr-20"));
+    await store.removeWorkspaceRepo("ws-1", "cr-20");
+    assertEquals(await source(), ["cr-20", "envs/Dockerfile"]);
+    await store.updateWorkspace("ws-1", picked("cr-1"));
+    await store.removeWorkspaceRepo("ws-1", "cr-1");
+    assertEquals(await source(), [null, null]);
+    await store.addWorkspaceRepo(member("ws-1", 1), 20);
 
     // A repo already in a workspace is taken, whichever workspace asks.
     await store.createWorkspace(workspace("ws-3"));

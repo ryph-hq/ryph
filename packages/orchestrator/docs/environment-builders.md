@@ -13,7 +13,8 @@ Up to four builds, whatever the backend:
 1. **The machine**, when the repo has a `.ryph/Dockerfile`. That file, built with the repo checkout
    as its context, so `COPY rust-toolchain.toml` works and `.ryph/Dockerfile.dockerignore` is
    honoured by BuildKit itself. `FROM quay.io/ryph/ryph-universal` (bare, `:latest` or `:1`) is
-   redirected to the deployment's pinned copy, `RYPH_ENV_BASE_IMAGE`.
+   redirected to the deployment's pinned copy, `RYPH_ENV_BASE_IMAGE`. A workspace may pick another
+   file, or a file of a repo outside it ([below](#a-workspaces-dockerfile)).
 2. **The environment**: a generated outer Dockerfile (`dockerfile.ts`) on top of the machine, or of
    the universal image when the repo declares none. It copies the clones into `/ryph/work`, runs
    `ryph-bake --phase image` as uid 1994 (the `baked` stage), then, in a stage of its own, copies
@@ -25,6 +26,29 @@ Up to four builds, whatever the backend:
 4. **The toolchain record**: the `toolchains` target of the same file, exported to a directory.
    Every stage is a cache hit by then. It carries `ryph-bake`'s setup warnings beside the record
    (`setup-warnings.json`, optional: an image baked before it existed has none).
+
+### A workspace's Dockerfile
+
+A workspace is one machine, so one Dockerfile counts: by default the first member's
+`.ryph/Dockerfile`. `PATCH /v1/workspaces/:id` picks another with `environmentRepoId` (any connected
+repo, a member or not) and `environmentDockerfile` (a path from its root, `.ryph/Dockerfile` when
+null). So one repo can hold the environments of many workspaces, `envs/shop/Dockerfile` beside
+`envs/billing/Dockerfile`. The build context is always the root of the repo the file is in.
+
+- **A repo outside the workspace gives the machine and nothing else.** It is cloned into a directory
+  of its own (`BuildSpec.machineCheckout`), never the `checkout` context that is copied into the
+  image. No run checks it out, and its own `.ryph/` counts for nothing. Its default branch is built,
+  and no run is ever on a branch of it, so it has no branch builds.
+- **The picked file is part of the definition**, by repo, path and blob id, so an edit builds now.
+  Any other change to its repo, a file it `COPY`s included, is only code: rebuilt at most every
+  `RYPH_ENV_REBUILD_INTERVAL`, like a member's.
+- **A picked file must be there.** Picking one that is not is refused. One that goes missing later,
+  or whose repo is disconnected, stops new builds: runs keep the last image built (or the default
+  image, with an `environment.fallback` event, when there is none), never another machine.
+- **Picking needs `resources:manage` and managing the workspace**, plus admin on a repo outside it:
+  what that repo holds ends up in the machine of people who may not be able to read it. The new
+  machine is built at once.
+- A member that leaves the workspace is forgotten as its environment repo.
 
 **A setup.yml that does not finish does not fail the build.** Setup is an optimization, and a run
 reruns it anyway. A failing step skips the rest of that repo's steps and discards what it changed in
@@ -114,11 +138,11 @@ checkout just rewrote (GNU `stat` tells which have a fraction); the rest already
 in whole seconds ([environment setup](../../runner/docs/environment-setup.md#ryph-bake)).
 
 **The same machine** is the same definition (every member's `.ryph/` tree), or the same Dockerfile.
-The forge answers the environment repo's `.ryph/Dockerfile` blob id beside the tree id, and the row
-keeps it as `plan.machine` (`dockerfile:<blob id>`, or `universal` with no Dockerfile). So a
-`setup.yml` or `environment.md` edit in any member builds now, and warm: setup reruns on the warm
-tree, as it does at every run. A Dockerfile edit builds cold. A row queued before `plan.machine`
-existed has none, and only the same definition starts warm from it.
+The forge answers the environment repo's Dockerfile blob id beside the tree id, and the row keeps it
+as `plan.machine` (`dockerfile:<blob id>`, or `universal` with no Dockerfile). So a `setup.yml` or
+`environment.md` edit in any member builds now, and warm: setup reruns on the warm tree, as it does
+at every run. A Dockerfile edit builds cold. A row queued before `plan.machine` existed has none,
+and only the same definition starts warm from it.
 
 When an incremental build is not used, and the build is cold instead:
 

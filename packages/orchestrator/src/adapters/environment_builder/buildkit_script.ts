@@ -32,8 +32,10 @@ import {
   cloneScript,
   ENVIRONMENT_TARGET,
   environmentDockerfile,
+  MACHINE_DIR,
   MACHINE_RECORD_FILE,
   MACHINE_RECORD_TARGET,
+  machineSource,
   parseSetupWarnings,
   parseToolchains,
   pinnedDigest,
@@ -243,18 +245,22 @@ export function buildScript(spec: BuildSpec, opts: ScriptOptions): string {
   // cache is the same image, digest and all.
   let machine = "";
   if (!relayer) {
-    if (spec.dockerfileFrom === null) {
+    const source = machineSource(spec, {
+      checkout: `${WORK}/checkout`,
+      machine: `${WORK}/${MACHINE_DIR}`,
+    });
+    if (source === null) {
       machine = shellQuote(spec.baseImage);
       lines.push(`machine_digest=${shellQuote(pinnedDigest(spec.baseImage))}`);
     } else {
-      const dir = `${WORK}/checkout/${spec.dockerfileFrom}`;
+      const slash = source.file.lastIndexOf("/");
       lines.push(
-        `echo "ryph: building ${spec.dockerfileFrom}/.ryph/Dockerfile"`,
+        `echo "ryph: building ${source.label}"`,
         join([
           "build",
-          `--local context=${dir}`,
-          `--local dockerfile=${dir}/.ryph`,
-          "--opt filename=Dockerfile",
+          `--local context=${source.context}`,
+          `--local dockerfile=${source.file.slice(0, slash)}`,
+          `--opt filename=${source.file.slice(slash + 1)}`,
           ...UNIVERSAL_IMAGE_REFS.map((ref) =>
             `--opt ${shellQuote(`context:${ref}=docker-image://${spec.baseImage}`)}`
           ),
@@ -392,13 +398,28 @@ export function initScript(spec: BuildSpec): string {
     ...files.map(([name, text]) =>
       `printf '%s' ${shellQuote(btoa(text))} | base64 -d > ${WORK}/outer/${name}`
     ),
-    ...(relayer ? [] : [`cd ${WORK}/checkout`, cloneScript()]),
+    ...(relayer ? [] : [
+      ...(spec.machineCheckout === null ? [] : [
+        // The repo the machine is built from, when it is none of the image's: its four arguments
+        // come first, and are gone when the image's checkouts are cloned.
+        `( mkdir -p ${WORK}/${MACHINE_DIR}; cd ${WORK}/${MACHINE_DIR}; set -- "\${@:1:4}"`,
+        `${cloneScript()})`,
+        "shift 4",
+      ]),
+      `cd ${WORK}/checkout`,
+      cloneScript(),
+    ]),
   ].join("\n");
 }
 
-/** `initScript`'s arguments: what the clone clones (`cloneArgs`), or nothing for a re-layer. */
+/** `initScript`'s arguments: what the clones clone (`cloneArgs`), the machine's repo first, or
+ * nothing for a re-layer. */
 export function initArgs(spec: BuildSpec): string[] {
-  return spec.relayerFrom !== null ? [] : cloneArgs(spec);
+  if (spec.relayerFrom !== null) return [];
+  return cloneArgs(spec, [
+    ...(spec.machineCheckout === null ? [] : [spec.machineCheckout]),
+    ...spec.checkouts,
+  ]);
 }
 
 /** Every value result lines carried for `key`, in order. */

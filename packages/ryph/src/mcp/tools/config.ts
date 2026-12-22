@@ -314,7 +314,8 @@ const workspacesManage = resourceTool({
     update: {
       method: "PATCH",
       path: "/v1/workspaces/{workspaceId}",
-      doc: "name, description, sizeClass, environmentRepoId",
+      doc: "name, description, sizeClass, and the Dockerfile its machine is built from " +
+        "(environmentRepoId, environmentDockerfile)",
       body: required(UpdateWorkspaceSchema),
     },
     archive: { method: "POST", path: "/v1/workspaces/{workspaceId}/archive", doc: "retire it" },

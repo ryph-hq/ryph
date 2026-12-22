@@ -13,6 +13,9 @@
 //   head tree == merge base's tree           → inherited (it fell behind; it changed nothing)
 //   anything else                            → its own (it changed `.ryph/` since it forked)
 //
+// "Tree" there means the tree and the environment's Dockerfile both: a workspace may have picked one
+// outside `.ryph/`, which the tree does not cover. For `.ryph/Dockerfile` the blob adds nothing.
+//
 // Every tree here is the forge's, which leaves out the files no build reads (checks.yml,
 // services.yml, environment.md), so a branch that changed only those is not its own.
 //
@@ -30,6 +33,9 @@ import { EMPTY_TREES, type Forge, type RyphBase } from "../ports/forge.ts";
 export interface RyphSide {
   commit: string;
   tree: string | null;
+  /** The environment's Dockerfile there (`RyphTree.dockerfileBlob`). Absent: compared by the tree
+   * alone, which covers `.ryph/Dockerfile`. */
+  dockerfileBlob?: string | null;
 }
 
 /** What the comparison came to, and the sentence that says why. */
@@ -46,6 +52,16 @@ export interface RyphBaseline {
  * tree) describes the same machine as none at all. */
 export const machineTree = (tree: string | null): string | null =>
   tree === null || EMPTY_TREES.has(tree) ? null : tree;
+
+/** Whether two reads describe the same machine: the same `.ryph/`, and the same Dockerfile where
+ * both say which. */
+export const sameMachineFiles = (
+  a: Pick<RyphSide, "tree" | "dockerfileBlob">,
+  b: Pick<RyphSide, "tree" | "dockerfileBlob">,
+): boolean =>
+  machineTree(a.tree) === machineTree(b.tree) &&
+  (a.dockerfileBlob === undefined || b.dockerfileBlob === undefined ||
+    a.dockerfileBlob === b.dockerfileBlob);
 
 const short = (id: string | null) => id === null ? "none" : id.slice(0, 12);
 /** A repo-authored name as one line: a path can hold a newline or a terminal escape, and the
@@ -64,18 +80,26 @@ export async function compareWithBaseline(input: {
   head: RyphSide;
   defaultRef: string;
   onDefault: RyphSide;
+  /** The Dockerfile picked in place of `.ryph/Dockerfile`, which both sides were read with. */
+  dockerfile?: string;
   onError?: (err: unknown) => void;
 }): Promise<RyphBaseline> {
   const { forge, repo, head, onDefault } = input;
   const [ref, defaultRef] = [oneLine(input.ref), oneLine(input.defaultRef)];
   const compared = `${ref} at ${short(head.commit)} (.ryph/ ${short(head.tree)}) against ` +
     `${defaultRef} at ${short(onDefault.commit)} (.ryph/ ${short(onDefault.tree)})`;
-  if (machineTree(head.tree) === machineTree(onDefault.tree)) {
+  if (sameMachineFiles(head, onDefault)) {
     return { own: false, mergeBase: null, reason: `same .ryph/: ${compared}` };
   }
   let base: RyphBase;
   try {
-    base = await forge.ryphBase(forgeRepoRef(repo), repo.url, head.commit, input.defaultRef);
+    base = await forge.ryphBase(
+      forgeRepoRef(repo),
+      repo.url,
+      head.commit,
+      input.defaultRef,
+      input.dockerfile,
+    );
   } catch (err) {
     input.onError?.(err);
     return {
@@ -93,7 +117,7 @@ export async function compareWithBaseline(input: {
     };
   }
   const at = `merge base ${short(base.mergeBase)} (.ryph/ ${short(base.tree)})`;
-  if (machineTree(base.tree) === machineTree(head.tree)) {
+  if (sameMachineFiles(base, head)) {
     return {
       own: false,
       mergeBase: base,
@@ -104,6 +128,8 @@ export async function compareWithBaseline(input: {
   return {
     own: true,
     mergeBase: base,
-    reason: `${ref} changed .ryph/${paths} since its ${at}: ${compared}`,
+    reason: `${ref} changed ${
+      input.dockerfile === undefined ? ".ryph/" : "its environment"
+    }${paths} since its ${at}: ${compared}`,
   };
 }

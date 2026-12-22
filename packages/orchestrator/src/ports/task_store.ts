@@ -659,7 +659,12 @@ export interface TaskStore {
     id: string,
     fields: Pick<
       Workspace,
-      "name" | "description" | "sizeClass" | "environmentRepoId" | "updatedAt"
+      | "name"
+      | "description"
+      | "sizeClass"
+      | "environmentRepoId"
+      | "environmentDockerfile"
+      | "updatedAt"
     >,
   ): Promise<boolean>;
   /** Bumps `updatedAt` alone — what a member change says about its workspace. */
@@ -690,6 +695,8 @@ export interface TaskStore {
   ): Promise<"added" | "archived" | "full" | "taken">;
   /** Full-row write keyed by (workspaceId, connectedRepoId) — ref, path and description edits. */
   saveWorkspaceRepo(repo: WorkspaceRepo): Promise<void>;
+  /** Also forgets the repo as the workspace's `environmentRepoId`: its machine goes back to the
+   * first member's, and a repo that left is not still built from. */
   removeWorkspaceRepo(workspaceId: string, connectedRepoId: string): Promise<void>;
 
   /**

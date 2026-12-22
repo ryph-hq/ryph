@@ -786,6 +786,7 @@ test("a workspace builds one machine from its environment repo, every member bak
     description: null,
     sizeClass: null,
     environmentRepoId: "cr-web",
+    environmentDockerfile: null,
     updatedAt: T0,
   });
   await w.service!.refreshSubject((await w.service!.loadSubject("workspace", "ws-1"))!, "manual");

@@ -424,6 +424,7 @@ test("ryph-base: a branch behind a default branch that moved its .ryph changed n
       base: moved,
       mergeBase: start,
       tree: await git(upstream, "rev-parse", `${start}:.ryph`),
+      dockerfileBlob: await git(upstream, "rev-parse", `${start}:.ryph/Dockerfile`),
       changed: [],
     });
   });
@@ -449,6 +450,48 @@ test("ryph-base names the paths a branch changed under .ryph, and only those", a
     // checks.yml is no build's input, so it is never named.
     assertEquals(res.body.changed, [".ryph/setup.yml"]);
     assert(res.body.tree !== await git(upstream, "rev-parse", `${head}:.ryph`));
+  });
+});
+
+test("a picked Dockerfile is answered by id at a branch and at its merge base", async () => {
+  await withRoot(async (root) => {
+    const { ask } = await build(root);
+    const upstream = `${root}/upstream`;
+    await makeUpstream(upstream);
+    const path = "envs/shop/Dockerfile";
+    await mkdir(`${upstream}/envs/shop`, { recursive: true });
+    await writeFile(`${upstream}/${path}`, "FROM rust:1\n");
+    await git(upstream, "add", ".");
+    await commit(upstream, "an environment outside .ryph");
+    const start = await git(upstream, "rev-parse", "HEAD");
+    await git(upstream, "checkout", "--quiet", "-b", "feat");
+    await writeFile(`${upstream}/${path}`, "FROM rust:2\n");
+    await git(upstream, "add", ".");
+    await commit(upstream, "another base");
+    const head = await git(upstream, "rev-parse", "HEAD");
+
+    const tree = await ask("ryph-tree", { url: upstream, commitOrRef: "feat", dockerfile: path });
+    assertEquals(tree.status, 200);
+    // The repo needs no `.ryph/` at all.
+    assertEquals(tree.body.tree, null);
+    assertEquals(tree.body.dockerfile, true);
+    assertEquals(tree.body.dockerfileBlob, await git(upstream, "rev-parse", `${head}:${path}`));
+    const absent = await ask("ryph-tree", {
+      url: upstream,
+      commitOrRef: "feat",
+      dockerfile: "envs/shop",
+    });
+    assertEquals(absent.body.dockerfile, false, "a directory is no Dockerfile");
+
+    const base = await ask("ryph-base", { url: upstream, head, base: "main", dockerfile: path });
+    assertEquals(base.body.mergeBase, start);
+    assertEquals(base.body.dockerfileBlob, await git(upstream, "rev-parse", `${start}:${path}`));
+    assertEquals(base.body.changed, [path]);
+
+    for (const bad of ["../x", "/x", "a//b", ":(top)x", "-x", ".git/config"]) {
+      const res = await ask("ryph-tree", { url: upstream, commitOrRef: "main", dockerfile: bad });
+      assertEquals(res.status, 400, bad);
+    }
   });
 });
 

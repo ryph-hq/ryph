@@ -1543,10 +1543,20 @@ export function drizzleTaskStore(handle: OrchestratorDbHandle): TaskStore {
         ));
     },
     async removeWorkspaceRepo(workspaceId, connectedRepoId) {
-      await db.delete(schema.workspaceRepos).where(and(
-        eq(schema.workspaceRepos.workspaceId, workspaceId),
-        eq(schema.workspaceRepos.connectedRepoId, connectedRepoId),
-      ));
+      await db.transaction(async (tx) => {
+        const gone = await tx.delete(schema.workspaceRepos).where(and(
+          eq(schema.workspaceRepos.workspaceId, workspaceId),
+          eq(schema.workspaceRepos.connectedRepoId, connectedRepoId),
+        )).returning({ id: schema.workspaceRepos.connectedRepoId });
+        // Not a member: it may be the environment repo from outside, which stays picked.
+        if (gone.length === 0) return;
+        await tx.update(schema.workspaces)
+          .set({ environmentRepoId: null, environmentDockerfile: null })
+          .where(and(
+            eq(schema.workspaces.id, workspaceId),
+            eq(schema.workspaces.environmentRepoId, connectedRepoId),
+          ));
+      });
     },
     async createGitlabProject(connectedRepoId, projectId, instance, at) {
       // One statement, so two connections of the same project at once still draw distinct

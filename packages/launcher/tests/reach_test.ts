@@ -12,6 +12,8 @@ const BUILD = {
   environmentId: "env-1",
   subjectKey: "repo-cr1",
   dockerfileFrom: null,
+  dockerfile: ".ryph/Dockerfile",
+  machineCheckout: null,
   checkouts: [{ path: "repo", connectedRepoId: "cr-1", ref: "main", commit: "a".repeat(40) }],
   baseImage: "quay.io/ryph/ryph-universal:test",
   harnessImage: "quay.io/ryph/ryph-harness:test",

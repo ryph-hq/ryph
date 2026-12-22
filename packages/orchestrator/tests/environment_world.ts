@@ -144,22 +144,32 @@ export async function world(opts: WorldOptions = {}) {
       fullTree: head.fullTree ?? head.tree ?? null,
       dockerfileBlob: head.dockerfile ? head.dockerfileBlob ?? head.tree ?? null : null,
     });
+  const forgeHead = (repoRef: string, commitOrRef: string): RyphTree => {
+    if (unreachable.value) throw new Error("forge unreachable");
+    if (/^[0-9a-f]{40}$/.test(commitOrRef)) {
+      const found = [...heads.values()].find((h) => h.commit === commitOrRef);
+      return found ??
+        {
+          commit: commitOrRef,
+          tree: null,
+          fullTree: null,
+          dockerfile: false,
+          dockerfileBlob: null,
+        };
+    }
+    return heads.get(key(repoRef, commitOrRef)) ??
+      { commit: sha("0"), tree: null, fullTree: null, dockerfile: false, dockerfileBlob: null };
+  };
+  // Dockerfiles outside `.ryph/`, per `<commit>:<path>`: a workspace may pick one of them.
+  const dockerfiles = new Map<string, string>();
   const forge = noopForge(diag, {
-    ryphTree(r, commitOrRef) {
-      if (unreachable.value) throw new Error("forge unreachable");
-      if (/^[0-9a-f]{40}$/.test(commitOrRef)) {
-        const found = [...heads.values()].find((h) => h.commit === commitOrRef);
-        return found ??
-          {
-            commit: commitOrRef,
-            tree: null,
-            fullTree: null,
-            dockerfile: false,
-            dockerfileBlob: null,
-          };
+    ryphTree(r, commitOrRef, picked) {
+      if (picked !== undefined && picked !== ".ryph/Dockerfile") {
+        const head = forgeHead(r.repoRef, commitOrRef);
+        const blob = dockerfiles.get(`${head.commit}:${picked}`) ?? null;
+        return { ...head, dockerfile: blob !== null, dockerfileBlob: blob };
       }
-      return heads.get(key(r.repoRef, commitOrRef)) ??
-        { commit: sha("0"), tree: null, fullTree: null, dockerfile: false, dockerfileBlob: null };
+      return forgeHead(r.repoRef, commitOrRef);
     },
     defaultBranchHead(r) {
       if (unreachable.value) throw new Error("forge unreachable");
@@ -192,6 +202,7 @@ export async function world(opts: WorldOptions = {}) {
     description: null,
     sizeClass: null,
     environmentRepoId: null,
+    environmentDockerfile: null,
     archivedAt: null,
     createdAt: T0,
     updatedAt: T0,
@@ -322,6 +333,7 @@ export async function world(opts: WorldOptions = {}) {
     builder: built,
     forge,
     setHead,
+    dockerfiles,
     kinds,
     bases,
     key,

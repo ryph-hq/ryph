@@ -44,12 +44,19 @@ export interface BuildSpec {
   /** e.g. `repo-<id>` or `workspace-<id>`; the adapter derives the pushed image name from it. */
   subjectKey: string;
   /**
-   * Whose `.ryph/Dockerfile` defines the machine: the path (under /ryph/work) of the environment
-   * repo's checkout, or null for the universal image.
+   * Whose Dockerfile defines the machine: the path of the environment repo's checkout, one of
+   * `checkouts` or `machineCheckout`, or null for the universal image.
    */
   dockerfileFrom: string | null;
+  /** Which Dockerfile of that checkout, as a path from its root. The checkout is its context. */
+  dockerfile: string;
   /** In member order. setup.yml runs in each, in this order. */
   checkouts: BuildCheckout[];
+  /**
+   * The environment repo when it is not one of `checkouts`: cloned beside them to build the
+   * machine from, and never copied into the image, so no run sees it and no setup.yml of it runs.
+   */
+  machineCheckout: BuildCheckout | null;
   /** The deployment's pinned universal image (RYPH_ENV_BASE_IMAGE), by digest. */
   baseImage: string;
   /** The image stage 4 copies /opt/ryph from (RYPH_HARNESS_IMAGE), by digest. */
@@ -82,7 +89,7 @@ export interface BuildSpec {
   /**
    * What the adapter needs to clone `checkouts` OUTSIDE the build (the clone is a named build
    * context, never a RUN step, so no credential reaches repo-authored code): a clone URL per
-   * checkout path, and a build-scoped, short-lived git credential as env for the cloning git.
+   * checkout path (`machineCheckout`'s too), and a build-scoped, short-lived git credential as env for the cloning git.
    */
   clone: { urls: Record<string, string>; env: Record<string, string> };
   /** Wall-clock cap (RYPH_ENV_BUILD_TIMEOUT). The adapter kills the build past it. */

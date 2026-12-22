@@ -243,9 +243,11 @@ export const workspaces = pgTable("workspaces", {
   // A size class NAME, never its quantities: the classes are configuration (RYPH_RUN_SIZES), so
   // a renamed class degrades to the default at the next run instead of freezing stale numbers.
   sizeClass: text("size_class"),
-  // The member whose Dockerfile defines the workspace's machine; null (or a repo that left) is
-  // the first member. Not a foreign key: a member leaving must not be blocked by it.
+  // The connected repo whose Dockerfile defines the workspace's machine, a member or not; null is
+  // the first member. A member that leaves the workspace is cleared from here.
   environmentRepoId: text("environment_repo_id"),
+  // Which file in it; null is `.ryph/Dockerfile`.
+  environmentDockerfile: text("environment_dockerfile"),
   archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),

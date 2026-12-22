@@ -336,6 +336,7 @@ test("the list filters: status, agent, origin, repo, workspace, requester, and a
       description: null,
       sizeClass: null,
       environmentRepoId: null,
+      environmentDockerfile: null,
       archivedAt: null,
       createdAt: AT(0),
       updatedAt: AT(0),

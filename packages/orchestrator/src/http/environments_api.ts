@@ -194,6 +194,9 @@ export function environmentRoutes(deps: WiredDeps): Route[] {
    * off, or a subject with no member to read. A forge that WAS asked about the environment repo
    * and could not answer is a 503, like Rebuild's — the card then says so quietly rather than
    * claiming the subject describes nothing, which would put the wrong offer in front of a person.
+   *
+   * `picked` names the Dockerfile a workspace picked by hand (another path, or a repo that is not
+   * a member), and whether it is still there; null when it uses a member's `.ryph/Dockerfile`.
    */
   const definitionCard = async (
     kind: EnvironmentSubjectKind,
@@ -202,9 +205,17 @@ export function environmentRoutes(deps: WiredDeps): Route[] {
     const forge = deps.forge;
     const subject = enabled ? await service!.loadSubject(kind, id) : null;
     if (!forge || subject === null) {
-      return json(200, { definition: null, ignoredDockerfiles: [] });
+      return json(200, { definition: null, picked: null, ignoredDockerfiles: [] });
     }
-    const envRepoId = subject.environmentRepo.repo.id;
+    const source = subject.environmentRepo;
+    const envRepoId = source.repo.id;
+    if (source.repo.archivedAt !== null) {
+      return json(503, { error: `${source.repo.repoRef} is disconnected` });
+    }
+    const readSource = source.dockerfile === null
+      ? null
+      : forge.ryphTree(forgeRepoRef(source.repo), source.repo.url, source.ref, source.dockerfile)
+        .catch(() => null);
     const reads = await Promise.all(subject.members.map(async (member) => {
       try {
         const read = await forge.ryphTree(forgeRepoRef(member.repo), member.repo.url, member.ref);
@@ -217,10 +228,12 @@ export function environmentRoutes(deps: WiredDeps): Route[] {
         return { member, read: null };
       }
     }));
-    const envRead = reads.find((r) => r.member.repo.id === envRepoId)!.read;
+    const envRead = readSource === null
+      ? reads.find((r) => r.member.repo.id === envRepoId)!.read
+      : await readSource;
     if (envRead === null) {
       return json(503, {
-        error: `the forge could not read ${subject.environmentRepo.repo.repoRef} — try again`,
+        error: `the forge could not read ${source.repo.repoRef} — try again`,
       });
     }
     const definition = {
@@ -229,10 +242,16 @@ export function environmentRoutes(deps: WiredDeps): Route[] {
     };
     const ignored = kind === "workspace"
       ? reads.flatMap(({ member, read }) =>
-        member.repo.id !== envRepoId && read?.dockerfile === true ? [member.repo.repoRef] : []
+        // The environment repo's own `.ryph/Dockerfile` is passed over too, for one picked in it.
+        (member.repo.id !== envRepoId || source.dockerfile !== null) && read?.dockerfile === true
+          ? [member.repo.repoRef]
+          : []
       )
       : [];
-    return json(200, { definition, ignoredDockerfiles: ignored });
+    const picked = source.dockerfile === null
+      ? null
+      : { repoRef: source.repo.repoRef, path: source.dockerfile, found: envRead.dockerfile };
+    return json(200, { definition, picked, ignoredDockerfiles: ignored });
   };
 
   const getRepoEnvironment = async (
@@ -262,6 +281,7 @@ export function environmentRoutes(deps: WiredDeps): Route[] {
       ...(await card("workspace", workspace.id)),
       sizeClass: workspace.sizeClass,
       environmentRepoId: workspace.environmentRepoId,
+      environmentDockerfile: workspace.environmentDockerfile,
     });
   };
 
@@ -363,14 +383,19 @@ export function environmentRoutes(deps: WiredDeps): Route[] {
           : "it has no connected member to build from",
       });
     }
-    const envRepo = subject.environmentRepo.repo;
+    // The ref every other default-branch build is of: a workspace may pin the repo at another.
+    const { repo: envRepo, ref } = subject.environmentRepo;
     let plan;
     try {
-      plan = await service!.planFor(subject, envRepo.defaultBranch);
+      plan = await service!.planFor(subject, ref);
     } catch (err) {
       diag.warn("environments.rebuild_unreadable", { subjectId: subject.id, err: String(err) });
       return json(503, {
-        error: `the forge could not read ${envRepo.repoRef} — try again`,
+        error: subject.environmentRepo.dockerfile === null
+          ? `the forge could not read ${envRepo.repoRef} — try again`
+          : err instanceof Error
+          ? err.message
+          : String(err),
       });
     }
     if (plan.definition === null) {
@@ -378,15 +403,16 @@ export function environmentRoutes(deps: WiredDeps): Route[] {
         error: subject.members.length > 1
           ? "no member has a .ryph directory: its runs use the default image, and there is " +
             "nothing to build"
-          : `${envRepo.repoRef} has no .ryph directory on ${envRepo.defaultBranch}: its runs ` +
+          : `${envRepo.repoRef} has no .ryph directory on ${ref}: its runs ` +
             "use the default image, and there is nothing to build",
       });
     }
     const environment = await service!.enqueue({
       subject,
-      ref: envRepo.defaultBranch,
+      ref,
       defaultBranch: true,
       checkouts: plan.checkouts,
+      machineCheckout: plan.machineCheckout,
       definition: plan.definition,
       dockerfile: plan.dockerfile,
       machine: plan.machine,

@@ -32,7 +32,8 @@
 import { digestOf } from "../../helpers/digest.ts";
 import { shellBody, shellConstants } from "../../helpers/shell.ts";
 import CLONE_SH from "./sh/clone.sh" with { type: "text" };
-import type { BuildSpec } from "../../ports/environment_builder.ts";
+import { isRepoFilePath } from "@ryph/shared/repo-files";
+import type { BuildCheckout, BuildSpec } from "../../ports/environment_builder.ts";
 import {
   type SetupWarning,
   setupWarningsFrom,
@@ -90,6 +91,9 @@ export const SETUP_WARNINGS_FILE = "setup-warnings.json";
 
 /** The builder's record of member order, read by ryph-bake (`/ryph/work/.order`). */
 export const ORDER_FILE = ".order";
+
+/** The directory beside the checkouts' that an environment repo from outside is cloned under. */
+export const MACHINE_DIR = "machine";
 
 /**
  * The proxy variables BuildKit predefines as build arguments: usable by every RUN step without an
@@ -295,7 +299,10 @@ export function assertBuildable(spec: BuildSpec): void {
   }
   if (spec.checkouts.length === 0) throw new Error("environment build: no checkouts");
   const seen = new Set<string>();
-  for (const checkout of spec.checkouts) {
+  const cloned = spec.machineCheckout === null
+    ? spec.checkouts
+    : [...spec.checkouts, spec.machineCheckout];
+  for (const checkout of cloned) {
     if (!CHECKOUT_PATH.test(checkout.path)) {
       throw new Error(`environment build: checkout path ${JSON.stringify(checkout.path)}`);
     }
@@ -322,6 +329,9 @@ export function assertBuildable(spec: BuildSpec): void {
     throw new Error(
       `environment build: dockerfileFrom ${spec.dockerfileFrom} is not one of the checkouts`,
     );
+  }
+  if (!isRepoFilePath(spec.dockerfile)) {
+    throw new Error(`environment build: dockerfile ${JSON.stringify(spec.dockerfile)}`);
   }
   for (const [name, value] of Object.entries({ ...spec.clone.env, ...spec.proxyEnv })) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || /[\r\n]/.test(value)) {
@@ -357,14 +367,39 @@ export function cloneScript(): string {
   return [shellConstants({ RYPH_ORDER_FILE: ORDER_FILE }), shellBody(CLONE_SH)].join("\n") + "\n";
 }
 
-/** `cloneScript`'s arguments: path, clone URL, branch and commit of every checkout, in order. */
-export function cloneArgs(spec: Pick<BuildSpec, "checkouts" | "clone">): string[] {
-  return spec.checkouts.flatMap((checkout) => [
+/** `cloneScript`'s arguments: path, clone URL, branch and commit of every checkout, in order —
+ * the image's checkouts unless told otherwise. */
+export function cloneArgs(
+  spec: Pick<BuildSpec, "checkouts" | "clone">,
+  checkouts: readonly BuildCheckout[] = spec.checkouts,
+): string[] {
+  return checkouts.flatMap((checkout) => [
     checkout.path,
     spec.clone.urls[checkout.path],
     branchName(checkout.ref),
     checkout.commit,
   ]);
+}
+
+/**
+ * Where a build finds its machine's Dockerfile: the checkout it is in, which is its context, the
+ * file, and the words for both. An outside repo's clone is in a directory of its own
+ * (`MACHINE_DIR`), because everything in the other one is copied into the image. Null: the
+ * universal image is the machine.
+ */
+export function machineSource(
+  spec: Pick<BuildSpec, "dockerfileFrom" | "dockerfile" | "machineCheckout">,
+  dirs: { checkout: string; machine: string },
+): { context: string; file: string; label: string } | null {
+  if (spec.dockerfileFrom === null) return null;
+  const context = `${
+    spec.machineCheckout?.path === spec.dockerfileFrom ? dirs.machine : dirs.checkout
+  }/${spec.dockerfileFrom}`;
+  return {
+    context,
+    file: `${context}/${spec.dockerfile}`,
+    label: `${spec.dockerfileFrom}/${spec.dockerfile}`,
+  };
 }
 
 /**
